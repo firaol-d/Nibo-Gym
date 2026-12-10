@@ -259,24 +259,38 @@ export function createBot(options: BotDependencies = {}): Bot {
       mealDays.length === 0
         ? "• No meals logged in the past 7 days"
         : mealDays
-            .map(
-              (d) =>
-                `• *${d.date}*: ${d.totalCalories} kcal (P ${d.totalProteinG}g / C ${d.totalCarbsG}g / F ${d.totalFatG}g)`
-            )
-            .join("\n");
+            .map((d) => {
+              const header = `📅 *${d.date}* — ${d.totalCalories} kcal (P ${d.totalProteinG}g / C ${d.totalCarbsG}g / F ${d.totalFatG}g)`;
+              const items = d.items
+                .slice(0, 12)
+                .map(
+                  (it) =>
+                    `  • [${it.mealType}] ${it.name} (${it.servingLabel}) — ${it.calories} kcal (${it.proteinG}g P)`
+                )
+                .join("\n");
+              const extra =
+                d.items.length > 12 ? `\n  _...and ${d.items.length - 12} more items (see PDF)_` : "";
+              return `${header}\n${items}${extra}`;
+            })
+            .join("\n\n");
 
-    // 1. Send formatted Telegram text summary (including Meal Intake)
+    const textReport =
+      `📈 *NiboGym Pro Weekly Report (${fromDate} → ${toDate})*\n\n` +
+      `🔥 *Streak:* ${analytics.streakDays} days\n` +
+      `🏋️ *7-Day Workouts:* ${analytics.weeklyWorkouts}\n` +
+      `🧱 *7-Day Volume:* ${analytics.weeklyVolumeKg.toLocaleString()} kg\n` +
+      `⚖️ *Current Weight:* ${profile.currentWeightKg} kg\n` +
+      `🥗 *7-Day Avg Intake:* ${avgDailyCalories} kcal/day (${avgDailyProteinG}g protein)\n\n` +
+      `*Muscle Sets (Last 7 Days):*\n${muscleLines || "• No sets logged this week yet"}\n\n` +
+      `*Meal Intake (Last 7 Days):*\n${mealLines}\n\n` +
+      `🤖 *Coach Insight:* ${analytics.coachRecommendation.headline} — ${analytics.coachRecommendation.detail}`;
+
+    // 1. Send formatted Telegram text summary (safely truncated under Telegram's 4096-char limit if huge)
     await replySafe(
       ctx,
-      `📈 *NiboGym Pro Weekly Report (${fromDate} → ${toDate})*\n\n` +
-        `🔥 *Streak:* ${analytics.streakDays} days\n` +
-        `🏋️ *7-Day Workouts:* ${analytics.weeklyWorkouts}\n` +
-        `🧱 *7-Day Volume:* ${analytics.weeklyVolumeKg.toLocaleString()} kg\n` +
-        `⚖️ *Current Weight:* ${profile.currentWeightKg} kg\n` +
-        `🥗 *7-Day Avg Intake:* ${avgDailyCalories} kcal/day (${avgDailyProteinG}g protein)\n\n` +
-        `*Muscle Sets (Last 7 Days):*\n${muscleLines || "• No sets logged this week yet"}\n\n` +
-        `*Meal Intake (Last 7 Days):*\n${mealLines}\n\n` +
-        `🤖 *Coach Insight:* ${analytics.coachRecommendation.headline} — ${analytics.coachRecommendation.detail}`
+      textReport.length > 3900
+        ? `${textReport.slice(0, 3850)}\n\n_...truncated, full log in attached PDF!_`
+        : textReport
     );
 
     // 2. Generate and send PDF export directly in Telegram chat

@@ -56,7 +56,8 @@ describe("Weekly PDF Report & Bot Commands", () => {
     });
 
     expect(pdf.subarray(0, 5).toString("utf8")).toBe("%PDF-");
-    expect(pdf.length).toBeGreaterThan(1000);
+    expect(pdf.length).toBeGreaterThan(5000);
+    expect(pdf.toString("latin1")).toContain("DidactGothic");
   });
 
   it("handles /eat, /today, /logweight, and /export (text + PDF) via bot", async () => {
@@ -109,6 +110,7 @@ describe("Weekly PDF Report & Bot Commands", () => {
     expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("Today's Fuel"))).toBe(true);
     expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("75.5 kg"))).toBe(true);
     expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("Meal Intake (Last 7 Days)"))).toBe(true);
+    expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("Whole Egg (Large)"))).toBe(true);
     expect(apiCalls.some((c) => c.method === "sendDocument" && c.hasDoc)).toBe(true);
   });
 });
