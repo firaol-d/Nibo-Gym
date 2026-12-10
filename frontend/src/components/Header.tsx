@@ -19,15 +19,16 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const firstName = profile?.firstName || 'Nibo';
   const lastName = profile?.lastName || '';
-  const initial = firstName.charAt(0).toUpperCase();
 
   return (
     <header className="sticky top-0 z-40 w-full apple-glass px-4 py-2.5 transition-colors">
       <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
         <div className="flex items-center space-x-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#0071e3] to-[#5856d6] text-white flex items-center justify-center font-bold text-sm shadow-xs shrink-0">
-            {initial}
-          </div>
+          <img
+            src="/nibogym-avatar.jpg"
+            alt="NiboGym"
+            className="w-9 h-9 rounded-full object-cover ring-1 ring-black/10 dark:ring-white/15 shadow-xs shrink-0"
+          />
           <div className="min-w-0">
             <div className="flex items-center space-x-1.5 truncate">
               <span className="text-sm font-semibold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7] truncate">

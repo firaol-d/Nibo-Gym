@@ -1,6 +1,12 @@
 import { env } from "./config/env.js";
 import { createApp } from "./app.js";
-import { BOT_COMMANDS, hasRealBotToken, shouldUseWebhook } from "./modules/bot/bot.js";
+import {
+  BOT_COMMANDS,
+  BOT_DESCRIPTION,
+  BOT_SHORT_DESCRIPTION,
+  hasRealBotToken,
+  shouldUseWebhook,
+} from "./modules/bot/bot.js";
 import { startScheduler } from "./modules/cron/scheduler.js";
 
 const { app, store, nutritionService, bot } = createApp();
@@ -14,6 +20,12 @@ if (env.NODE_ENV !== "test" && hasRealBotToken()) {
     await bot.api.setMyCommands(BOT_COMMANDS).catch((err: any) => {
       console.warn("⚠️ Could not register bot commands:", err.message);
     });
+    await bot.api
+      .setMyShortDescription(BOT_SHORT_DESCRIPTION)
+      .catch(() => {});
+    await bot.api
+      .setMyDescription(BOT_DESCRIPTION)
+      .catch(() => {});
     if (env.WEBAPP_URL && env.WEBAPP_URL.startsWith("https://")) {
       await bot.api
         .setChatMenuButton({

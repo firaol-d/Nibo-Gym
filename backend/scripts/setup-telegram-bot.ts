@@ -2,7 +2,12 @@ import { Bot } from "grammy";
 import * as dotenv from "dotenv";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { BOT_COMMANDS, hasRealBotToken } from "../src/modules/bot/bot.js";
+import {
+  BOT_COMMANDS,
+  BOT_DESCRIPTION,
+  BOT_SHORT_DESCRIPTION,
+  hasRealBotToken,
+} from "../src/modules/bot/bot.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +30,10 @@ async function run() {
 
   await bot.api.setMyCommands(BOT_COMMANDS);
   console.log("✅ Bot commands menu registered.");
+
+  await bot.api.setMyShortDescription(BOT_SHORT_DESCRIPTION);
+  await bot.api.setMyDescription(BOT_DESCRIPTION);
+  console.log("✅ Bot pre-start welcome description & bio registered.");
 
   if (webAppUrl && webAppUrl.startsWith("https://")) {
     await bot.api.setChatMenuButton({
