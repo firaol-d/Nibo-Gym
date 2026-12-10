@@ -9,10 +9,11 @@ function generateTestInitData(userId: number, firstName: string, botToken: strin
   const authDate = Math.floor(Date.now() / 1000);
   const user = { id: userId, first_name: firstName };
 
-  const pairs: Array<[string, string]> = [
+  const rawPairs: Array<[string, string]> = [
     ["auth_date", authDate.toString()],
     ["user", JSON.stringify(user)],
-  ].sort(([a], [b]) => a.localeCompare(b));
+  ];
+  const pairs = rawPairs.sort(([a], [b]) => a.localeCompare(b));
 
   const dataCheckString = pairs.map(([k, v]) => `${k}=${v}`).join("\n");
   const secretKey = crypto.createHmac("sha256", "WebAppData").update(botToken).digest();

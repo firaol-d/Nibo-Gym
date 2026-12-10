@@ -453,6 +453,16 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 />
               </div>
               <div>
+                <label className="text-[10px] font-semibold text-[#6e6e73]">Target Weight (kg)</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={targetWeightKg}
+                  onChange={(e) => setTargetWeightKg(e.target.value)}
+                  className="w-full apple-inset rounded-xl px-3 py-2 text-xs mt-0.5"
+                />
+              </div>
+              <div>
                 <label className="text-[10px] font-semibold text-[#6e6e73]">Goal</label>
                 <select
                   value={goal}

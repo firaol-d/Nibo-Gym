@@ -4,10 +4,11 @@ import { verifyTelegramInitData } from "./telegramAuth.js";
 
 function signInitData(userId: number, firstName: string, botToken: string) {
   const authDate = Math.floor(Date.now() / 1000);
-  const pairs = [
+  const rawPairs: Array<[string, string]> = [
     ["auth_date", String(authDate)],
     ["user", JSON.stringify({ id: userId, first_name: firstName })],
-  ].sort(([a], [b]) => a.localeCompare(b));
+  ];
+  const pairs = rawPairs.sort(([a], [b]) => a.localeCompare(b));
 
   const dataCheckString = pairs.map(([k, v]) => `${k}=${v}`).join("\n");
   const secretKey = crypto.createHmac("sha256", "WebAppData").update(botToken).digest();
