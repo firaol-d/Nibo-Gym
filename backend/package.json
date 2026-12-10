@@ -1,0 +1,35 @@
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "NiboGym Backend - Express, GrammY Telegram Bot, Notion DB",
+  "main": "src/server.ts",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/server.ts",
+    "build": "tsc --noEmit",
+    "test": "vitest run",
+    "setup:notion": "tsx scripts/setup-notion.ts",
+    "setup:bot": "tsx scripts/setup-telegram-bot.ts",
+    "setup:webhook": "tsx scripts/setup-telegram-bot.ts --set-webhook",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx watch src/server.ts"
+  },
+  "dependencies": {
+    "@notionhq/client": "^5.27.0",
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "express": "^5.1.0",
+    "grammy": "^1.38.4",
+    "node-cron": "^4.2.1",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.15.30",
+    "@types/node-cron": "^3.0.11",
+    "vitest": "^3.2.4"
+  }
+}

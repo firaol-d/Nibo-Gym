@@ -1,0 +1,316 @@
+import { useState } from 'react';
+import {
+  Droplets,
+  Dumbbell,
+  Flame,
+  Plus,
+  Scale,
+  Sparkles,
+  Utensils,
+  Zap,
+} from 'lucide-react';
+import type { AnalyticsResponse, DailyNutritionResponse, UserProfile } from '../lib/api';
+import { triggerHaptic } from '../lib/telegram';
+
+interface TodayViewProps {
+  profile: UserProfile;
+  nutrition: DailyNutritionResponse | null;
+  analytics: AnalyticsResponse | null;
+  onStartWorkout: () => void;
+  onGoFuel: () => void;
+  onAddWater: (ml: number) => Promise<void>;
+  onLogWeight: (kg: number) => Promise<void>;
+  onOpenPro: () => void;
+}
+
+export const TodayView: React.FC<TodayViewProps> = ({
+  profile,
+  nutrition,
+  analytics,
+  onStartWorkout,
+  onGoFuel,
+  onAddWater,
+  onLogWeight,
+  onOpenPro,
+}) => {
+  const [weightInput, setWeightInput] = useState(String(profile.currentWeightKg));
+  const [savingWeight, setSavingWeight] = useState(false);
+  const [weightSaved, setWeightSaved] = useState(false);
+
+  const targetCal = nutrition?.targets.calories ?? profile.calorieTarget;
+  const consumedCal = nutrition?.consumed.calories ?? 0;
+  const remainingCal = targetCal - consumedCal;
+  const calPct = Math.min(100, Math.round((consumedCal / Math.max(1, targetCal)) * 100));
+
+  const ringRadius = 46;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference - (calPct / 100) * ringCircumference;
+
+  const waterMl = nutrition?.consumed.waterMl ?? 0;
+  const waterTarget = nutrition?.targets.waterMl ?? profile.waterTargetMl;
+  const waterPct = Math.min(100, Math.round((waterMl / Math.max(1, waterTarget)) * 100));
+
+  const macros = [
+    {
+      label: 'Protein',
+      val: nutrition?.consumed.proteinG ?? 0,
+      target: nutrition?.targets.proteinG ?? profile.proteinTargetG,
+      color: 'bg-[#0071e3]',
+    },
+    {
+      label: 'Carbs',
+      val: nutrition?.consumed.carbsG ?? 0,
+      target: nutrition?.targets.carbsG ?? profile.carbsTargetG,
+      color: 'bg-[#34c759]',
+    },
+    {
+      label: 'Fat',
+      val: nutrition?.consumed.fatG ?? 0,
+      target: nutrition?.targets.fatG ?? profile.fatTargetG,
+      color: 'bg-amber-500',
+    },
+  ];
+
+  const handleWeightSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = parseFloat(weightInput);
+    if (!Number.isFinite(val) || val < 25 || val > 350) return;
+    setSavingWeight(true);
+    try {
+      await onLogWeight(val);
+      triggerHaptic('success');
+      setWeightSaved(true);
+      setTimeout(() => setWeightSaved(false), 1800);
+    } finally {
+      setSavingWeight(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Streak & Weekly Snapshot Pill Row */}
+      <div className="grid grid-cols-3 gap-2.5">
+        <div className="apple-glass-card rounded-2xl p-3 text-center">
+          <div className="text-lg font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7]">
+            {analytics?.streakDays ?? 0}d
+          </div>
+          <div className="text-[10px] font-medium text-[#6e6e73] dark:text-[#a1a1a6]">Streak</div>
+        </div>
+        <div className="apple-glass-card rounded-2xl p-3 text-center">
+          <div className="text-lg font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7]">
+            {analytics?.weeklyWorkouts ?? 0}
+          </div>
+          <div className="text-[10px] font-medium text-[#6e6e73] dark:text-[#a1a1a6]">Workouts (7d)</div>
+        </div>
+        <div className="apple-glass-card rounded-2xl p-3 text-center">
+          <div className="text-lg font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7]">
+            {profile.currentWeightKg} kg
+          </div>
+          <div className="text-[10px] font-medium text-[#6e6e73] dark:text-[#a1a1a6]">Current Weight</div>
+        </div>
+      </div>
+
+      {/* Daily Calorie & Macro Ring Card */}
+      <div className="apple-glass-card rounded-3xl p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] dark:text-[#a1a1a6]">
+              Today's Energy
+            </span>
+            <h2 className="text-xl font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7]">
+              {remainingCal >= 0 ? `${remainingCal} kcal left` : `${Math.abs(remainingCal)} kcal over`}
+            </h2>
+            <p className="text-xs text-[#6e6e73] dark:text-[#a1a1a6]">
+              {consumedCal} eaten · {targetCal} target
+            </p>
+          </div>
+
+          <div className="relative w-28 h-28 flex items-center justify-center shrink-0">
+            <svg className="w-28 h-28 -rotate-90" viewBox="0 0 112 112">
+              <circle
+                cx="56"
+                cy="56"
+                r={ringRadius}
+                stroke="currentColor"
+                strokeWidth="10"
+                fill="none"
+                className="text-black/[0.06] dark:text-white/10"
+              />
+              <circle
+                cx="56"
+                cy="56"
+                r={ringRadius}
+                stroke={remainingCal < 0 ? '#ff3b30' : '#0071e3'}
+                strokeWidth="10"
+                strokeLinecap="round"
+                fill="none"
+                strokeDasharray={ringCircumference}
+                strokeDashoffset={ringOffset}
+                className="transition-all duration-500"
+              />
+            </svg>
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <Flame className="w-4 h-4 text-[#0071e3] mb-0.5" />
+              <span className="text-sm font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">{calPct}%</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Macro Progress Bars */}
+        <div className="grid grid-cols-3 gap-3 pt-1">
+          {macros.map((m) => {
+            const pct = Math.min(100, Math.round((m.val / Math.max(1, m.target)) * 100));
+            return (
+              <div key={m.label} className="apple-inset rounded-2xl p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">{m.label}</span>
+                  <span className="text-[#6e6e73] dark:text-[#a1a1a6]">{Math.round(m.val)}g</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                  <div className={`h-full rounded-full ${m.color} transition-all duration-500`} style={{ width: `${pct}%` }} />
+                </div>
+                <div className="text-[10px] text-[#86868b]">of {m.target}g</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Primary Quick Actions */}
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('medium');
+            onStartWorkout();
+          }}
+          className="apple-button-primary rounded-2xl p-4 text-left space-y-2 shadow-sm"
+        >
+          <div className="w-9 h-9 rounded-xl bg-white/20 flex items-center justify-center">
+            <Dumbbell className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-sm font-bold tracking-tight">Start Workout</div>
+            <div className="text-[11px] text-white/80">Log sets, reps & PRs</div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('medium');
+            onGoFuel();
+          }}
+          className="apple-glass-card rounded-2xl p-4 text-left space-y-2 apple-press"
+        >
+          <div className="w-9 h-9 rounded-xl bg-[#34c759]/15 text-[#34c759] flex items-center justify-center">
+            <Utensils className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-sm font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7]">
+              Log Meal
+            </div>
+            <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6]">Track food & macros</div>
+          </div>
+        </button>
+      </div>
+
+      {/* Hydration & Quick Morning Weight */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="apple-glass-card rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <Droplets className="w-4 h-4 text-sky-500" />
+              <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">Hydration</span>
+            </div>
+            <span className="text-xs font-semibold text-sky-500">
+              {waterMl} / {waterTarget} ml
+            </span>
+          </div>
+          <div className="h-2 w-full rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
+            <div className="h-full bg-sky-500 rounded-full transition-all duration-300" style={{ width: `${waterPct}%` }} />
+          </div>
+          <div className="flex items-center space-x-2">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                onAddWater(250);
+              }}
+              className="flex-1 py-1.5 rounded-xl apple-inset text-xs font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] apple-press flex items-center justify-center space-x-1"
+            >
+              <Plus className="w-3 h-3" />
+              <span>250ml</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                onAddWater(500);
+              }}
+              className="flex-1 py-1.5 rounded-xl apple-inset text-xs font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] apple-press flex items-center justify-center space-x-1"
+            >
+              <Plus className="w-3 h-3" />
+              <span>500ml</span>
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleWeightSubmit} className="apple-glass-card rounded-2xl p-4 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <Scale className="w-4 h-4 text-purple-500" />
+              <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">Morning Weigh-In</span>
+            </div>
+            {weightSaved && <span className="text-[11px] font-semibold text-[#34c759]">Saved!</span>}
+          </div>
+          <div className="flex items-center space-x-2">
+            <input
+              type="number"
+              step="0.1"
+              min="25"
+              max="350"
+              value={weightInput}
+              onChange={(e) => setWeightInput(e.target.value)}
+              className="flex-1 apple-inset rounded-xl px-3 py-2 text-sm font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] focus:outline-none focus:ring-2 focus:ring-[#0071e3]"
+            />
+            <button
+              type="submit"
+              disabled={savingWeight}
+              className="px-4 py-2 rounded-xl apple-button-primary text-xs font-semibold"
+            >
+              {savingWeight ? '...' : 'Log kg'}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Pro Adaptive Coach Banner */}
+      {analytics && (
+        <div
+          onClick={!analytics.isPro ? onOpenPro : undefined}
+          className={`apple-glass-card rounded-2xl p-4 flex items-start space-x-3 ${
+            !analytics.isPro ? 'cursor-pointer apple-press border-amber-500/25' : ''
+          }`}
+        >
+          <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+            {analytics.isPro ? <Sparkles className="w-4 h-4" /> : <Zap className="w-4 h-4" />}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                {analytics.coachRecommendation.headline}
+              </span>
+              {!analytics.isPro && (
+                <span className="text-[10px] font-bold uppercase text-amber-500">PRO</span>
+              )}
+            </div>
+            <p className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] mt-0.5 leading-relaxed">
+              {analytics.coachRecommendation.detail}
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,53 @@
+services:
+  - type: web
+    name: nibogym-webapp
+    runtime: node
+    plan: free
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: DATA_STORE_PROVIDER
+        value: notion
+      - key: ALLOW_LOCAL_DEV_AUTH
+        value: "false"
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: TELEGRAM_ADMIN_CHAT_IDS
+        sync: false
+      - key: NOTION_API_KEY
+        sync: false
+      - key: NOTION_PARENT_PAGE_ID
+        sync: false
+      - key: NOTION_USERS_DB_ID
+        sync: false
+      - key: NOTION_EXERCISES_DB_ID
+        sync: false
+      - key: NOTION_ROUTINES_DB_ID
+        sync: false
+      - key: NOTION_WORKOUTS_DB_ID
+        sync: false
+      - key: NOTION_FOODS_DB_ID
+        sync: false
+      - key: NOTION_NUTRITION_DB_ID
+        sync: false
+      - key: NOTION_METRICS_DB_ID
+        sync: false
+      - key: NOTION_PAYMENTS_DB_ID
+        sync: false
+      - key: PRO_STARS_PRICE
+        value: "150"
+      - key: PRO_DURATION_DAYS
+        value: "30"
+      - key: PRO_PROMO_CODES
+        sync: false
+      - key: MANUAL_PAYMENT_INSTRUCTIONS
+        sync: false

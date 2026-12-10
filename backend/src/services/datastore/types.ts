@@ -1,0 +1,63 @@
+import type {
+  BodyMetric,
+  DailyTargetSnapshot,
+  Exercise,
+  FoodItem,
+  NutritionLog,
+  ProPayment,
+  Routine,
+  SavedMeal,
+  UserProfile,
+  WorkoutSession,
+} from "../../types/domain.js";
+
+export interface NiboStore {
+  readonly kind: "json" | "notion";
+
+  // Users & Profiles
+  getUser(telegramId: number): Promise<UserProfile | null>;
+  upsertUser(profile: UserProfile): Promise<UserProfile>;
+  listUsersWithReminders(): Promise<UserProfile[]>;
+
+  // Exercises
+  listExercises(telegramId: number): Promise<Exercise[]>;
+  createExercise(exercise: Exercise): Promise<Exercise>;
+  deleteExercise(telegramId: number, exerciseId: string): Promise<boolean>;
+
+  // Routines
+  listRoutines(telegramId: number): Promise<Routine[]>;
+  saveRoutine(routine: Routine): Promise<Routine>;
+  deleteRoutine(telegramId: number, routineId: string): Promise<boolean>;
+
+  // Workout Sessions
+  listSessions(telegramId: number, limit?: number): Promise<WorkoutSession[]>;
+  createSession(session: WorkoutSession): Promise<WorkoutSession>;
+  deleteSession(telegramId: number, sessionId: string): Promise<boolean>;
+
+  // Foods & Saved Meals
+  listFoods(telegramId: number): Promise<FoodItem[]>;
+  createFood(food: FoodItem): Promise<FoodItem>;
+  deleteFood(telegramId: number, foodId: string): Promise<boolean>;
+  listSavedMeals(telegramId: number): Promise<SavedMeal[]>;
+  createSavedMeal(meal: SavedMeal): Promise<SavedMeal>;
+  deleteSavedMeal(telegramId: number, mealId: string): Promise<boolean>;
+
+  // Nutrition Logs & Daily Snapshots
+  listNutritionLogs(telegramId: number, date?: string): Promise<NutritionLog[]>;
+  listNutritionLogsRange(telegramId: number, fromDate: string, toDate: string): Promise<NutritionLog[]>;
+  createNutritionLog(log: NutritionLog): Promise<NutritionLog>;
+  deleteNutritionLog(telegramId: number, logId: string): Promise<boolean>;
+  getDailySnapshot(telegramId: number, date: string): Promise<DailyTargetSnapshot | null>;
+  upsertDailySnapshot(snapshot: DailyTargetSnapshot): Promise<DailyTargetSnapshot>;
+
+  // Body Metrics
+  listBodyMetrics(telegramId: number, limit?: number): Promise<BodyMetric[]>;
+  createBodyMetric(metric: BodyMetric): Promise<BodyMetric>;
+  deleteBodyMetric(telegramId: number, metricId: string): Promise<boolean>;
+
+  // Payments / Pro Subscriptions
+  listPayments(telegramId: number): Promise<ProPayment[]>;
+  getPayment(paymentId: string): Promise<ProPayment | null>;
+  createPayment(payment: ProPayment): Promise<ProPayment>;
+  updatePayment(payment: ProPayment): Promise<ProPayment>;
+}

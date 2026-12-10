@@ -1,0 +1,26 @@
+{
+  "name": "nibogym",
+  "version": "1.0.0",
+  "description": "NiboGym - Telegram Mini App & Bot with Notion Database for Gym Workouts, Calorie Tracking, and Pro Coaching",
+  "scripts": {
+    "start": "npm --prefix backend start",
+    "test": "npm --prefix backend test",
+    "typecheck": "npm --prefix backend run typecheck",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend install && npm --prefix frontend install && npm --prefix frontend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "setup:notion": "npm --prefix backend run setup:notion",
+    "setup:bot": "npm --prefix backend run setup:bot",
+    "setup:webhook": "npm --prefix backend run setup:webhook"
+  },
+  "keywords": [
+    "telegram-mini-app",
+    "notion-database",
+    "gym-tracker",
+    "calorie-tracker",
+    "grammy"
+  ],
+  "license": "ISC",
+  "type": "commonjs"
+}
