@@ -88,5 +88,3 @@ export function createApp(options: AppOptions = {}) {
 
   return { app, store, userService, workoutService, nutritionService, metricsService, paymentService, bot };
 }
-
-export const { app } = createApp();

@@ -1,6 +1,6 @@
 import * as crypto from "crypto";
 import type { NiboStore } from "../../services/datastore/types.js";
-import type { BodyMetric } from "../../types/domain.js";
+import type { BodyMetric, NutritionLog, UserProfile, WorkoutSession } from "../../types/domain.js";
 import type { TelegramUser } from "../auth/telegramAuth.js";
 import { shiftIsoDate, todayIsoDate } from "../nutrition/nutritionService.js";
 import { isUserProActive, type UserService } from "../users/userService.js";
@@ -228,6 +228,76 @@ export class MetricsService {
       calorieSeries,
       strengthTrends,
       coachRecommendation,
+    };
+  }
+
+  async getWeeklyExportData(tgUser: TelegramUser): Promise<{
+    profile: UserProfile;
+    fromDate: string;
+    toDate: string;
+    analytics: Awaited<ReturnType<MetricsService["getAnalytics"]>>;
+    recentSessions: WorkoutSession[];
+    mealDays: Array<{
+      date: string;
+      totalCalories: number;
+      totalProteinG: number;
+      totalCarbsG: number;
+      totalFatG: number;
+      items: NutritionLog[];
+    }>;
+    avgDailyCalories: number;
+    avgDailyProteinG: number;
+  }> {
+    const profile = await this.userService.getOrCreateUser(tgUser);
+    const toDate = todayIsoDate();
+    const fromDate = shiftIsoDate(toDate, -6);
+
+    const [analytics, sessions, logs] = await Promise.all([
+      this.getAnalytics(tgUser, 30),
+      this.store.listSessions(tgUser.id, 30),
+      this.store.listNutritionLogsRange(tgUser.id, fromDate, toDate),
+    ]);
+
+    const sevenDaysIso = `${fromDate}T00:00:00.000Z`;
+    const recentSessions = sessions.filter((s) => s.startedAt >= sevenDaysIso);
+
+    const grouped = new Map<string, NutritionLog[]>();
+    for (const log of logs) {
+      const arr = grouped.get(log.loggedDate) || [];
+      arr.push(log);
+      grouped.set(log.loggedDate, arr);
+    }
+
+    const mealDays = Array.from(grouped.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([date, items]) => ({
+        date,
+        totalCalories: Math.round(items.reduce((s, x) => s + x.calories, 0)),
+        totalProteinG: Math.round(items.reduce((s, x) => s + x.proteinG, 0) * 10) / 10,
+        totalCarbsG: Math.round(items.reduce((s, x) => s + x.carbsG, 0) * 10) / 10,
+        totalFatG: Math.round(items.reduce((s, x) => s + x.fatG, 0) * 10) / 10,
+        items,
+      }));
+
+    const loggedDaysCount = Math.max(1, mealDays.length);
+    const avgDailyCalories =
+      mealDays.length === 0
+        ? 0
+        : Math.round(mealDays.reduce((s, d) => s + d.totalCalories, 0) / loggedDaysCount);
+    const avgDailyProteinG =
+      mealDays.length === 0
+        ? 0
+        : Math.round((mealDays.reduce((s, d) => s + d.totalProteinG, 0) / loggedDaysCount) * 10) / 10;
+
+    return {
+      profile,
+      fromDate,
+      toDate,
+      analytics,
+      recentSessions,
+      mealDays,
+      avgDailyCalories,
+      avgDailyProteinG,
     };
   }
 }

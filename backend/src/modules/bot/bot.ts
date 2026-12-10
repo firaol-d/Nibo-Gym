@@ -1,8 +1,9 @@
-import { Bot } from "grammy";
+import { Bot, InputFile } from "grammy";
 import { env } from "../../config/env.js";
 import type { MetricsService } from "../metrics/metricsService.js";
 import type { NutritionService } from "../nutrition/nutritionService.js";
 import { parseIdList, type PaymentService } from "../payments/paymentService.js";
+import { generateWeeklyReportPdf } from "../reports/reportPdfService.js";
 import { isUserProActive, type UserService } from "../users/userService.js";
 import type { WorkoutService } from "../workouts/workoutService.js";
 
@@ -21,7 +22,7 @@ export const BOT_COMMANDS = [
   { command: "eat", description: "Quick log food (e.g. /eat 2 eggs and 50g oats)" },
   { command: "logweight", description: "Quick log morning weight (e.g. /logweight 75.4)" },
   { command: "pro", description: "Upgrade to NiboGym Pro" },
-  { command: "export", description: "Export weekly summary to chat (Pro)" },
+  { command: "export", description: "Export weekly summary + PDF report (Pro)" },
 ];
 
 let botInstance: Bot | null = null;
@@ -50,6 +51,19 @@ export function shouldUseWebhook(): boolean {
   );
 }
 
+async function replySafe(ctx: any, text: string, options: Record<string, any> = {}) {
+  try {
+    return await ctx.reply(text, { parse_mode: "Markdown", ...options });
+  } catch (err: any) {
+    // Fallback to plain text if Markdown entity parsing fails on special characters
+    if (String(err?.description || err?.message || "").toLowerCase().includes("parse entities")) {
+      const { parse_mode: _ignored, ...rest } = options;
+      return await ctx.reply(text.replace(/[*_`]/g, ""), rest);
+    }
+    throw err;
+  }
+}
+
 export function createBot(options: BotDependencies = {}): Bot {
   const token = options.token || env.TELEGRAM_BOT_TOKEN || "123456:placeholder";
   const bot = new Bot(token);
@@ -75,7 +89,8 @@ export function createBot(options: BotDependencies = {}): Bot {
           }
         : undefined;
 
-    await ctx.reply(
+    await replySafe(
+      ctx,
       `👋 *Welcome to NiboGym, ${firstName}!*\n\n` +
         `Track workouts, progressive overload, daily calories, macros, and body metrics — all synced cleanly to your Notion workspace.\n\n` +
         `*Quick Chat Commands:*\n` +
@@ -83,11 +98,8 @@ export function createBot(options: BotDependencies = {}): Bot {
         `• \`/eat 2 eggs and 50g oats\` — Quick log food\n` +
         `• \`/logweight 75.4\` — Log today's weigh-in\n` +
         `• \`/pro\` — Unlock NiboGym Pro\n` +
-        `• \`/export\` — Weekly fitness report (Pro)`,
-      {
-        parse_mode: "Markdown",
-        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-      }
+        `• \`/export\` — Weekly fitness & meal report + PDF (Pro)`,
+      replyMarkup ? { reply_markup: replyMarkup } : {}
     );
   });
 
@@ -104,14 +116,14 @@ export function createBot(options: BotDependencies = {}): Bot {
     const summary = await deps.nutritionService.getDailySummary(tgUser);
     const remaining = summary.targets.calories - summary.consumed.calories;
 
-    await ctx.reply(
+    await replySafe(
+      ctx,
       `📊 *Today's Fuel (${summary.date})*\n\n` +
         `🔥 *Calories:* ${summary.consumed.calories} / ${summary.targets.calories} kcal (${remaining >= 0 ? `${remaining} left` : `${Math.abs(remaining)} over`})\n` +
         `🥩 *Protein:* ${summary.consumed.proteinG}g / ${summary.targets.proteinG}g\n` +
         `🍚 *Carbs:* ${summary.consumed.carbsG}g / ${summary.targets.carbsG}g\n` +
         `🥑 *Fat:* ${summary.consumed.fatG}g / ${summary.targets.fatG}g\n` +
-        `💧 *Water:* ${summary.consumed.waterMl} / ${summary.targets.waterMl} ml`,
-      { parse_mode: "Markdown" }
+        `💧 *Water:* ${summary.consumed.waterMl} / ${summary.targets.waterMl} ml`
     );
   });
 
@@ -119,9 +131,9 @@ export function createBot(options: BotDependencies = {}): Bot {
     if (!ctx.from || !deps.nutritionService) return;
     const text = (ctx.match || "").trim();
     if (!text) {
-      return ctx.reply(
-        "Usage: `/eat 2 eggs and 50g oats`\nYou can also specify a meal: `/eat lunch: 200g chicken breast and 150g white rice`",
-        { parse_mode: "Markdown" }
+      return replySafe(
+        ctx,
+        "Usage: `/eat 2 eggs and 50g oats`\nYou can also specify a meal: `/eat lunch: 200g chicken breast and 150g white rice`"
       );
     }
 
@@ -134,9 +146,9 @@ export function createBot(options: BotDependencies = {}): Bot {
 
     const result = await deps.nutritionService.logNaturalText(tgUser, text);
     if (result.logged.length === 0) {
-      return ctx.reply(
-        `🤔 I couldn't match "${text}" to any known foods yet. Try simpler names like \`2 eggs\`, \`150g chicken breast\`, \`1 banana\`, or log it inside the Mini App!`,
-        { parse_mode: "Markdown" }
+      return replySafe(
+        ctx,
+        `🤔 I couldn't match "${text}" to any known foods yet. Try simpler names like \`2 eggs\`, \`150g chicken breast\`, \`1 banana\`, or log it inside the Mini App!`
       );
     }
 
@@ -148,10 +160,10 @@ export function createBot(options: BotDependencies = {}): Bot {
     const unmatchedNote =
       result.unmatched.length > 0 ? `\n⚠️ Skipped unrecognized: _${result.unmatched.join(", ")}_` : "";
 
-    await ctx.reply(
+    await replySafe(
+      ctx,
       `🍽️ *Logged to ${result.mealType}:*\n${lines}${unmatchedNote}\n\n` +
-        `🔥 *Today:* ${summary.consumed.calories} / ${summary.targets.calories} kcal (${remaining >= 0 ? `${remaining} left` : `${Math.abs(remaining)} over`})`,
-      { parse_mode: "Markdown" }
+        `🔥 *Today:* ${summary.consumed.calories} / ${summary.targets.calories} kcal (${remaining >= 0 ? `${remaining} left` : `${Math.abs(remaining)} over`})`
     );
   });
 
@@ -160,9 +172,7 @@ export function createBot(options: BotDependencies = {}): Bot {
     const raw = (ctx.match || "").trim();
     const kg = parseFloat(raw);
     if (!Number.isFinite(kg) || kg < 25 || kg > 350) {
-      return ctx.reply("Usage: `/logweight 75.4` (weight in kg between 25 and 350)", {
-        parse_mode: "Markdown",
-      });
+      return replySafe(ctx, "Usage: `/logweight 75.4` (weight in kg between 25 and 350)");
     }
     const metric = await deps.metricsService.logWeight(
       {
@@ -173,9 +183,7 @@ export function createBot(options: BotDependencies = {}): Bot {
       },
       { weightKg: kg }
     );
-    await ctx.reply(`⚖️ Logged *${metric.weightKg} kg* for ${metric.recordedDate}.`, {
-      parse_mode: "Markdown",
-    });
+    await replySafe(ctx, `⚖️ Logged *${metric.weightKg} kg* for ${metric.recordedDate}.`);
   });
 
   bot.command("pro", async (ctx) => {
@@ -190,16 +198,16 @@ export function createBot(options: BotDependencies = {}): Bot {
       : null;
 
     if (profile && isUserProActive(profile)) {
-      return ctx.reply(
+      return replySafe(
+        ctx,
         `✨ *You already have NiboGym Pro active!*` +
-          (profile.proExpiresAt ? `\nValid until: ${profile.proExpiresAt.slice(0, 10)}` : ""),
-        { parse_mode: "Markdown" }
+          (profile.proExpiresAt ? `\nValid until: ${profile.proExpiresAt.slice(0, 10)}` : "")
       );
     }
 
     await ctx.replyWithInvoice(
       "NiboGym Pro (30 Days)",
-      "Unlock Adaptive TDEE Coach, unlimited custom splits & saved meals, 90-day analytics, plate calculator & Telegram weekly reports.",
+      "Unlock Adaptive TDEE Coach, unlimited custom splits & saved meals, 90-day analytics, plate calculator & Telegram weekly PDF reports.",
       `nibogym_pro:${ctx.from.id}:${Date.now()}`,
       "XTR",
       [{ label: `NiboGym Pro (${env.PRO_DURATION_DAYS} days)`, amount: env.PRO_STARS_PRICE }]
@@ -216,25 +224,64 @@ export function createBot(options: BotDependencies = {}): Bot {
     };
     const profile = await deps.userService.getOrCreateUser(tgUser);
     if (!isUserProActive(profile)) {
-      return ctx.reply("🔒 Weekly Telegram exports require *NiboGym Pro*. Run `/pro` to upgrade!", {
-        parse_mode: "Markdown",
-      });
+      return replySafe(
+        ctx,
+        "🔒 Weekly Telegram & PDF exports require *NiboGym Pro*. Run `/pro` to upgrade!"
+      );
     }
 
-    const analytics = await deps.metricsService.getAnalytics(tgUser, 30);
+    const report = await deps.metricsService.getWeeklyExportData(tgUser);
+    const { analytics, mealDays, avgDailyCalories, avgDailyProteinG, recentSessions, fromDate, toDate } =
+      report;
+
     const muscleLines = Object.entries(analytics.muscleSets)
       .map(([m, sets]) => `• ${m}: ${sets} working sets`)
       .join("\n");
 
-    await ctx.reply(
-      `📈 *NiboGym Pro Weekly Report*\n\n` +
+    const mealLines =
+      mealDays.length === 0
+        ? "• No meals logged in the past 7 days"
+        : mealDays
+            .map(
+              (d) =>
+                `• *${d.date}*: ${d.totalCalories} kcal (P ${d.totalProteinG}g / C ${d.totalCarbsG}g / F ${d.totalFatG}g)`
+            )
+            .join("\n");
+
+    // 1. Send formatted Telegram text summary (including Meal Intake)
+    await replySafe(
+      ctx,
+      `📈 *NiboGym Pro Weekly Report (${fromDate} → ${toDate})*\n\n` +
         `🔥 *Streak:* ${analytics.streakDays} days\n` +
         `🏋️ *7-Day Workouts:* ${analytics.weeklyWorkouts}\n` +
         `🧱 *7-Day Volume:* ${analytics.weeklyVolumeKg.toLocaleString()} kg\n` +
-        `⚖️ *Current Weight:* ${profile.currentWeightKg} kg\n\n` +
+        `⚖️ *Current Weight:* ${profile.currentWeightKg} kg\n` +
+        `🥗 *7-Day Avg Intake:* ${avgDailyCalories} kcal/day (${avgDailyProteinG}g protein)\n\n` +
         `*Muscle Sets (Last 7 Days):*\n${muscleLines || "• No sets logged this week yet"}\n\n` +
-        `🤖 *Coach Insight:* ${analytics.coachRecommendation.headline} — ${analytics.coachRecommendation.detail}`,
-      { parse_mode: "Markdown" }
+        `*Meal Intake (Last 7 Days):*\n${mealLines}\n\n` +
+        `🤖 *Coach Insight:* ${analytics.coachRecommendation.headline} — ${analytics.coachRecommendation.detail}`
+    );
+
+    // 2. Generate and send PDF export directly in Telegram chat
+    const pdfBuffer = await generateWeeklyReportPdf({
+      profile,
+      fromDate,
+      toDate,
+      streakDays: analytics.streakDays,
+      weeklyWorkouts: analytics.weeklyWorkouts,
+      weeklyVolumeKg: analytics.weeklyVolumeKg,
+      muscleSets: analytics.muscleSets,
+      avgDailyCalories,
+      avgDailyProteinG,
+      coachHeadline: analytics.coachRecommendation.headline,
+      coachDetail: analytics.coachRecommendation.detail,
+      recentSessions,
+      mealDays,
+    });
+
+    await ctx.replyWithDocument(
+      new InputFile(pdfBuffer, `NiboGym_Report_${toDate}.pdf`),
+      { caption: `📄 NiboGym Pro Weekly Fitness & Meal Intake Report (${fromDate} to ${toDate})` }
     );
   });
 
@@ -251,9 +298,9 @@ export function createBot(options: BotDependencies = {}): Bot {
       payment.telegram_payment_charge_id,
       payment.total_amount
     );
-    await ctx.reply(
-      `🎉 *Welcome to NiboGym Pro!*\nYour ${env.PRO_DURATION_DAYS}-day Pro membership is now active. Reopen the Mini App to use all Pro features!`,
-      { parse_mode: "Markdown" }
+    await replySafe(
+      ctx,
+      `🎉 *Welcome to NiboGym Pro!*\nYour ${env.PRO_DURATION_DAYS}-day Pro membership is now active. Reopen the Mini App to use all Pro features!`
     );
   });
 
@@ -282,8 +329,15 @@ export function createBot(options: BotDependencies = {}): Bot {
     }
   });
 
-  bot.catch((err) => {
+  bot.catch(async (err) => {
     console.error("GrammY bot error:", err.error);
+    try {
+      if (err.ctx?.chat?.id) {
+        await err.ctx.reply("⚠️ Something went wrong handling that command. Please try again.");
+      }
+    } catch {
+      // ignore nested reply errors
+    }
   });
 
   return bot;
