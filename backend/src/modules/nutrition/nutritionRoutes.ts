@@ -57,8 +57,22 @@ export function createNutritionRouter(nutritionService: NutritionService) {
     try {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
       const q = typeof req.query.q === "string" ? req.query.q : undefined;
-      const foods = await nutritionService.searchFoods(req.telegramUser.id, q);
+      const external = req.query.external === "true";
+      const foods = await nutritionService.searchFoods(req.telegramUser.id, q, external);
       res.json({ success: true, foods });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.get("/barcode/:code", async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const food = await nutritionService.lookupBarcode(String(req.params.code));
+      if (!food) {
+        return res.status(404).json({ success: false, error: "Product not found in Open Food Facts" });
+      }
+      res.json({ success: true, food });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }

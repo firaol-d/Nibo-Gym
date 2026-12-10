@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Barcode,
   ChevronLeft,
   ChevronRight,
   Copy,
   Flame,
+  Globe,
+  Loader2,
   Plus,
   Search,
   Trash2,
+  UtensilsCrossed,
   X,
   Zap,
 } from 'lucide-react';
@@ -17,6 +21,7 @@ import {
   type MealType,
   type NutritionLog,
   type SavedMeal,
+  type SavedMealIngredient,
 } from '../lib/api';
 import { triggerHaptic } from '../lib/telegram';
 
@@ -41,16 +46,26 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [daily, setDaily] = useState<DailyNutritionResponse | null>(null);
   const [foods, setFoods] = useState<FoodItem[]>([]);
+  const [globalFoods, setGlobalFoods] = useState<FoodItem[]>([]);
+  const [searchingGlobal, setSearchingGlobal] = useState(false);
   const [recent, setRecent] = useState<NutritionLog[]>([]);
   const [savedMeals, setSavedMeals] = useState<SavedMeal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Add food sheet
   const [pickerMeal, setPickerMeal] = useState<MealType | null>(null);
   const [pickerTab, setPickerTab] = useState<'search' | 'recent' | 'meals' | 'custom'>('search');
   const [searchQ, setSearchQ] = useState('');
+  const [barcodeInput, setBarcodeInput] = useState('');
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [servings, setServings] = useState(1);
+
+  // Saved Meal Builder
+  const [showMealBuilder, setShowMealBuilder] = useState(false);
+  const [newMealName, setNewMealName] = useState('');
+  const [newMealItems, setNewMealItems] = useState<SavedMealIngredient[]>([]);
+  const [mealSearchQ, setMealSearchQ] = useState('');
 
   // Quick Add modal
   const [showQuickAdd, setShowQuickAdd] = useState(false);
@@ -93,10 +108,42 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
   }, [date]);
 
   const filteredFoods = useMemo(() => {
-    if (!searchQ.trim()) return foods;
-    const q = searchQ.toLowerCase();
-    return foods.filter((f) => f.name.toLowerCase().includes(q));
-  }, [foods, searchQ]);
+    const local = !searchQ.trim()
+      ? foods
+      : foods.filter((f) => f.name.toLowerCase().includes(searchQ.toLowerCase()));
+    return [...local, ...globalFoods];
+  }, [foods, globalFoods, searchQ]);
+
+  const handleGlobalSearch = async () => {
+    if (!searchQ.trim()) return;
+    setSearchingGlobal(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.getFoods(searchQ.trim(), true);
+      const localIds = new Set(foods.map((f) => f.id));
+      setGlobalFoods(res.foods.filter((f) => !localIds.has(f.id)));
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setSearchingGlobal(false);
+    }
+  };
+
+  const handleBarcodeLookup = async () => {
+    if (!barcodeInput.trim()) return;
+    setSearchingGlobal(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.lookupBarcode(barcodeInput.trim());
+      setSelectedFood(res.food);
+      setServings(1);
+      setBarcodeInput('');
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    } finally {
+      setSearchingGlobal(false);
+    }
+  };
 
   const handleLogFoodItem = async () => {
     if (!selectedFood || !pickerMeal) return;
@@ -159,6 +206,22 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
     onNutritionUpdated();
   };
 
+  const handleSaveNewMeal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMealName.trim() || newMealItems.length === 0) return;
+    setErrorMsg(null);
+    try {
+      await api.createSavedMeal({ name: newMealName.trim(), items: newMealItems });
+      triggerHaptic('success');
+      setShowMealBuilder(false);
+      setNewMealName('');
+      setNewMealItems([]);
+      await loadAll(date);
+    } catch (err: any) {
+      setErrorMsg(err.message);
+    }
+  };
+
   const handleCreateCustomFood = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customName.trim()) return;
@@ -217,7 +280,6 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
 
   return (
     <div className="space-y-4">
-      {/* Date Navigator + Macro Bar */}
       <div className="apple-glass-card rounded-3xl p-4 space-y-3">
         <div className="flex items-center justify-between">
           <button
@@ -279,7 +341,6 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
         </div>
       </div>
 
-      {/* Meal Sections */}
       {loading ? (
         <div className="apple-glass-card rounded-3xl p-6 text-center text-xs text-[#6e6e73]">
           Loading nutrition logs...
@@ -301,6 +362,8 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
                     triggerHaptic('light');
                     setPickerMeal(sec.id);
                     setSelectedFood(null);
+                    setGlobalFoods([]);
+                    setErrorMsg(null);
                     setPickerTab('search');
                   }}
                   className="px-3 py-1.5 rounded-full apple-button-primary text-xs font-semibold flex items-center space-x-1"
@@ -364,6 +427,12 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {errorMsg && (
+              <div className="rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 px-3 py-2 text-[11px]">
+                {errorMsg}
+              </div>
+            )}
 
             {selectedFood ? (
               <div className="space-y-3">
@@ -449,11 +518,37 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
                       <input
                         type="text"
                         value={searchQ}
-                        onChange={(e) => setSearchQ(e.target.value)}
+                        onChange={(e) => {
+                          setSearchQ(e.target.value);
+                          setGlobalFoods([]);
+                        }}
                         placeholder="Search chicken, rice, injera, oats..."
                         className="w-full apple-inset rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-none"
                       />
                     </div>
+
+                    {/* Barcode Lookup Bar */}
+                    <div className="flex items-center space-x-1.5">
+                      <div className="relative flex-1">
+                        <Barcode className="w-3.5 h-3.5 text-[#86868b] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={barcodeInput}
+                          onChange={(e) => setBarcodeInput(e.target.value)}
+                          placeholder="Enter barcode # (Open Food Facts)"
+                          className="w-full apple-inset rounded-xl pl-8 pr-2 py-1.5 text-[11px] focus:outline-none"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={searchingGlobal || !barcodeInput.trim()}
+                        onClick={handleBarcodeLookup}
+                        className="px-3 py-1.5 rounded-xl apple-inset text-[11px] font-semibold text-[#0071e3] disabled:opacity-50"
+                      >
+                        Lookup
+                      </button>
+                    </div>
+
                     <div className="flex-1 overflow-y-auto space-y-1.5">
                       {filteredFoods.map((f) => (
                         <button
@@ -465,15 +560,33 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
                           }}
                           className="w-full text-left apple-inset rounded-2xl p-3 flex items-center justify-between apple-press"
                         >
-                          <div>
-                            <div className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">{f.name}</div>
+                          <div className="min-w-0 pr-2">
+                            <div className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                              {f.name}
+                            </div>
                             <div className="text-[10px] text-[#6e6e73]">
                               {f.servingSize} {f.servingUnit} · P {f.proteinG}g · C {f.carbsG}g · F {f.fatG}g
                             </div>
                           </div>
-                          <span className="text-xs font-bold text-[#0071e3]">{f.calories}</span>
+                          <span className="text-xs font-bold text-[#0071e3] shrink-0">{f.calories}</span>
                         </button>
                       ))}
+
+                      {searchQ.trim().length >= 2 && (
+                        <button
+                          type="button"
+                          disabled={searchingGlobal}
+                          onClick={handleGlobalSearch}
+                          className="w-full py-2.5 rounded-2xl apple-inset text-xs font-semibold text-[#0071e3] flex items-center justify-center space-x-1.5"
+                        >
+                          {searchingGlobal ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Globe className="w-3.5 h-3.5" />
+                          )}
+                          <span>Search Global Foods (Open Food Facts)</span>
+                        </button>
+                      )}
                     </div>
                   </>
                 )}
@@ -502,27 +615,48 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
                 )}
 
                 {pickerTab === 'meals' && (
-                  <div className="flex-1 overflow-y-auto space-y-1.5">
+                  <div className="flex-1 overflow-y-auto space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMealBuilder(true);
+                        setNewMealName('');
+                        setNewMealItems([]);
+                      }}
+                      className="w-full py-2 rounded-xl apple-button-primary text-xs font-bold flex items-center justify-center space-x-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Create Saved Meal</span>
+                    </button>
+
                     {savedMeals.length === 0 ? (
                       <div className="text-center text-xs text-[#6e6e73] py-6">
-                        No saved meals yet.
+                        Bundle frequent ingredients into 1-tap Saved Meals.
                       </div>
                     ) : (
                       savedMeals.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => handleLogSavedMeal(m)}
-                          className="w-full text-left apple-inset rounded-2xl p-3 flex items-center justify-between"
-                        >
-                          <div>
+                        <div key={m.id} className="apple-inset rounded-2xl p-3 flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleLogSavedMeal(m)}
+                            className="flex-1 text-left"
+                          >
                             <div className="text-xs font-bold">{m.name}</div>
                             <div className="text-[10px] text-[#6e6e73]">
-                              P {m.totalProteinG}g · C {m.totalCarbsG}g · F {m.totalFatG}g
+                              {m.totalCalories} kcal · P {m.totalProteinG}g · C {m.totalCarbsG}g · F {m.totalFatG}g
                             </div>
-                          </div>
-                          <span className="text-xs font-bold text-[#0071e3]">{m.totalCalories} kcal</span>
-                        </button>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await api.deleteSavedMeal(m.id);
+                              await loadAll(date);
+                            }}
+                            className="text-[#86868b] hover:text-rose-500 p-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       ))
                     )}
                   </div>
@@ -601,6 +735,93 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
               </>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Saved Meal Builder Modal */}
+      {showMealBuilder && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
+          <form onSubmit={handleSaveNewMeal} className="w-full max-w-md apple-glass-card rounded-3xl p-5 max-h-[85vh] flex flex-col space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <UtensilsCrossed className="w-4 h-4 text-[#0071e3]" />
+                <h3 className="text-sm font-bold">Build Saved Meal</h3>
+              </div>
+              <button type="button" onClick={() => setShowMealBuilder(false)}>
+                <X className="w-4 h-4 text-[#86868b]" />
+              </button>
+            </div>
+            <input
+              type="text"
+              required
+              value={newMealName}
+              onChange={(e) => setNewMealName(e.target.value)}
+              placeholder="Meal Name (e.g. Morning Protein Oats)"
+              className="w-full apple-inset rounded-xl px-3 py-2 text-xs"
+            />
+            {newMealItems.length > 0 && (
+              <div className="apple-inset rounded-2xl p-2.5 space-y-1 max-h-32 overflow-y-auto">
+                {newMealItems.map((it, idx) => (
+                  <div key={idx} className="flex items-center justify-between text-xs">
+                    <span className="truncate">{it.name} ({it.calories} kcal)</span>
+                    <button
+                      type="button"
+                      onClick={() => setNewMealItems((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-rose-500 ml-2"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+                <div className="text-[11px] font-bold text-[#0071e3] pt-1 border-t border-black/5 dark:border-white/5">
+                  Total: {Math.round(newMealItems.reduce((s, i) => s + i.calories, 0))} kcal ·{' '}
+                  {Math.round(newMealItems.reduce((s, i) => s + i.proteinG, 0))}g P
+                </div>
+              </div>
+            )}
+            <input
+              type="text"
+              value={mealSearchQ}
+              onChange={(e) => setMealSearchQ(e.target.value)}
+              placeholder="Search ingredients to add..."
+              className="w-full apple-inset rounded-xl px-3 py-2 text-xs"
+            />
+            <div className="flex-1 overflow-y-auto space-y-1.5">
+              {foods
+                .filter((f) => !mealSearchQ.trim() || f.name.toLowerCase().includes(mealSearchQ.toLowerCase()))
+                .map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() =>
+                      setNewMealItems((prev) => [
+                        ...prev,
+                        {
+                          foodId: f.id,
+                          name: f.name,
+                          servings: 1,
+                          calories: f.calories,
+                          proteinG: f.proteinG,
+                          carbsG: f.carbsG,
+                          fatG: f.fatG,
+                        },
+                      ])
+                    }
+                    className="w-full text-left apple-inset rounded-xl px-3 py-2 text-xs flex items-center justify-between"
+                  >
+                    <span className="truncate">{f.name}</span>
+                    <span className="text-[#0071e3] font-semibold shrink-0">+ {f.calories} kcal</span>
+                  </button>
+                ))}
+            </div>
+            <button
+              type="submit"
+              disabled={!newMealName.trim() || newMealItems.length === 0}
+              className="w-full py-2.5 rounded-xl apple-button-primary text-xs font-bold disabled:opacity-50"
+            >
+              Save Meal
+            </button>
+          </form>
         </div>
       )}
 

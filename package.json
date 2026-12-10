@@ -12,7 +12,8 @@
     "build:frontend": "npm --prefix frontend run build",
     "setup:notion": "npm --prefix backend run setup:notion",
     "setup:bot": "npm --prefix backend run setup:bot",
-    "setup:webhook": "npm --prefix backend run setup:webhook"
+    "setup:webhook": "npm --prefix backend run setup:webhook",
+    "tunnel": "cloudflared tunnel --url http://localhost:3000"
   },
   "keywords": [
     "telegram-mini-app",

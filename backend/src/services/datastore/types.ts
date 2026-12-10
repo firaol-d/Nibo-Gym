@@ -13,6 +13,7 @@ import type {
 
 export interface NiboStore {
   readonly kind: "json" | "notion";
+  clearUserCache?(telegramId: number): void;
 
   // Users & Profiles
   getUser(telegramId: number): Promise<UserProfile | null>;

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { AnalyticsResponse, DailyNutritionResponse, UserProfile } from '../lib/api';
 import { triggerHaptic } from '../lib/telegram';
+import { formatWeight, fromDisplayWeight, toDisplayWeight, weightUnit } from '../lib/units';
 
 interface TodayViewProps {
   profile: UserProfile;
@@ -33,7 +34,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onLogWeight,
   onOpenPro,
 }) => {
-  const [weightInput, setWeightInput] = useState(String(profile.currentWeightKg));
+  const [weightInput, setWeightInput] = useState(
+    String(toDisplayWeight(profile.currentWeightKg, profile.units))
+  );
   const [savingWeight, setSavingWeight] = useState(false);
   const [weightSaved, setWeightSaved] = useState(false);
 
@@ -73,11 +76,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
   const handleWeightSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const val = parseFloat(weightInput);
-    if (!Number.isFinite(val) || val < 25 || val > 350) return;
+    const rawVal = parseFloat(weightInput);
+    const kgVal = fromDisplayWeight(rawVal, profile.units);
+    if (!Number.isFinite(kgVal) || kgVal < 25 || kgVal > 350) return;
     setSavingWeight(true);
     try {
-      await onLogWeight(val);
+      await onLogWeight(kgVal);
       triggerHaptic('success');
       setWeightSaved(true);
       setTimeout(() => setWeightSaved(false), 1800);
@@ -104,7 +108,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </div>
         <div className="apple-glass-card rounded-2xl p-3 text-center">
           <div className="text-lg font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7]">
-            {profile.currentWeightKg} kg
+            {formatWeight(profile.currentWeightKg, profile.units)}
           </div>
           <div className="text-[10px] font-medium text-[#6e6e73] dark:text-[#a1a1a6]">Current Weight</div>
         </div>
@@ -269,7 +273,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               type="number"
               step="0.1"
               min="25"
-              max="350"
+              max="770"
               value={weightInput}
               onChange={(e) => setWeightInput(e.target.value)}
               className="flex-1 apple-inset rounded-xl px-3 py-2 text-sm font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] focus:outline-none focus:ring-2 focus:ring-[#0071e3]"
@@ -279,7 +283,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               disabled={savingWeight}
               className="px-4 py-2 rounded-xl apple-button-primary text-xs font-semibold"
             >
-              {savingWeight ? '...' : 'Log kg'}
+              {savingWeight ? '...' : `Log ${weightUnit(profile.units)}`}
             </button>
           </div>
         </form>

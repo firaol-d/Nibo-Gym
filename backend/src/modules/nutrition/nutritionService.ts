@@ -10,6 +10,8 @@ import type {
 } from "../../types/domain.js";
 import type { TelegramUser } from "../auth/telegramAuth.js";
 import { isUserProActive, type UserService } from "../users/userService.js";
+import { parseNaturalFoodInput } from "./foodParser.js";
+import { lookupOpenFoodFactsBarcode, searchOpenFoodFacts } from "./openFoodFacts.js";
 
 export const FREE_SAVED_MEALS_LIMIT = 2;
 
@@ -26,13 +28,48 @@ export function shiftIsoDate(dateStr: string, deltaDays: number): string {
 export class NutritionService {
   constructor(private store: NiboStore, private userService: UserService) {}
 
-  async searchFoods(telegramId: number, query?: string): Promise<FoodItem[]> {
+  async searchFoods(telegramId: number, query?: string, includeExternal = false): Promise<FoodItem[]> {
     const foods = await this.store.listFoods(telegramId);
-    if (!query || !query.trim()) return foods;
-    const q = query.trim().toLowerCase();
-    return foods.filter(
-      (f) => f.name.toLowerCase().includes(q) || (f.brand && f.brand.toLowerCase().includes(q))
-    );
+    const localMatches =
+      !query || !query.trim()
+        ? foods
+        : foods.filter(
+            (f) =>
+              f.name.toLowerCase().includes(query.trim().toLowerCase()) ||
+              (f.brand && f.brand.toLowerCase().includes(query.trim().toLowerCase()))
+          );
+
+    if (includeExternal && query && query.trim().length >= 2) {
+      const external = await searchOpenFoodFacts(query.trim());
+      return [...localMatches, ...external];
+    }
+    return localMatches;
+  }
+
+  async lookupBarcode(barcode: string): Promise<FoodItem | null> {
+    return lookupOpenFoodFactsBarcode(barcode);
+  }
+
+  async logNaturalText(tgUser: TelegramUser, text: string, date = todayIsoDate()) {
+    const foods = await this.store.listFoods(tgUser.id);
+    const parsed = parseNaturalFoodInput(text, foods);
+    const logged: NutritionLog[] = [];
+    for (const item of parsed.items) {
+      const entry = await this.logFoodEntry(tgUser, {
+        loggedDate: date,
+        mealType: parsed.mealType,
+        foodId: item.food.id,
+        name: item.food.name,
+        servings: item.servings,
+        servingLabel: item.servingLabel,
+        calories: item.calories,
+        proteinG: item.proteinG,
+        carbsG: item.carbsG,
+        fatG: item.fatG,
+      });
+      logged.push(entry);
+    }
+    return { mealType: parsed.mealType, logged, unmatched: parsed.unmatched };
   }
 
   async createCustomFood(

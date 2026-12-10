@@ -5,7 +5,7 @@ import { webhookCallback } from "grammy";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { env } from "./config/env.js";
-import { configureBotDependencies, getBot, hasRealBotToken } from "./modules/bot/bot.js";
+import { configureBotDependencies, getBot, hasRealBotToken, shouldUseWebhook } from "./modules/bot/bot.js";
 import { createMetricsRouter } from "./modules/metrics/metricsRoutes.js";
 import { MetricsService } from "./modules/metrics/metricsService.js";
 import { createNutritionRouter } from "./modules/nutrition/nutritionRoutes.js";
@@ -58,7 +58,7 @@ export function createApp(options: AppOptions = {}) {
     });
   });
 
-  if (hasRealBotToken()) {
+  if (hasRealBotToken() && shouldUseWebhook()) {
     const secret =
       env.TELEGRAM_WEBHOOK_SECRET && !env.TELEGRAM_WEBHOOK_SECRET.startsWith("REPLACE_")
         ? env.TELEGRAM_WEBHOOK_SECRET

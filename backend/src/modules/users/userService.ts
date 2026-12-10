@@ -73,6 +73,10 @@ export function isUserProActive(user: UserProfile): boolean {
 export class UserService {
   constructor(private store: NiboStore) {}
 
+  clearCache(telegramId: number) {
+    this.store.clearUserCache?.(telegramId);
+  }
+
   async getOrCreateUser(tgUser: TelegramUser): Promise<UserProfile> {
     const existing = await this.store.getUser(tgUser.id);
     if (existing) {

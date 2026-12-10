@@ -6,8 +6,9 @@ import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const envPath = path.resolve(__dirname, "../../.env");
 
-dotenv.config({ path: path.resolve(__dirname, "../../.env") });
+dotenv.config({ path: envPath });
 
 function extractNotionId(rawInput?: string): string | null {
   if (!rawInput) return null;
@@ -30,291 +31,300 @@ if (!parentPageId || !apiKey || apiKey.startsWith("REPLACE_")) {
 
 const notion = new Client({ auth: apiKey });
 
+async function createDb(title: string, properties: Record<string, any>) {
+  const db: any = await notion.databases.create({
+    parent: { type: "page_id", page_id: parentPageId! },
+    title: [{ type: "text", text: { content: title } }],
+    initial_data_source: { properties },
+  } as any);
+  const dataSourceId = db.data_sources?.[0]?.id as string | undefined;
+  return { id: db.id as string, dataSourceId };
+}
+
+async function getDataSourceId(databaseId: string, knownDsId?: string): Promise<string> {
+  if (knownDsId) return knownDsId;
+  const db: any = await notion.databases.retrieve({ database_id: databaseId });
+  const dsId = db.data_sources?.[0]?.id;
+  if (!dsId) throw new Error(`No data source found for database ${databaseId}`);
+  return dsId;
+}
+
+function updateEnvFile(vars: Record<string, string>) {
+  if (!fs.existsSync(envPath)) return;
+  let content = fs.readFileSync(envPath, "utf8");
+  for (const [key, val] of Object.entries(vars)) {
+    const regex = new RegExp(`^${key}=.*$`, "m");
+    if (regex.test(content)) {
+      content = content.replace(regex, `${key}=${val}`);
+    } else {
+      content += `\n${key}=${val}`;
+    }
+  }
+  fs.writeFileSync(envPath, content, "utf8");
+}
+
 async function run() {
   console.log(`🚀 Provisioning NiboGym Notion databases under parent page ${parentPageId}...`);
 
-  const usersDb = await notion.databases.create({
-    parent: { type: "page_id", page_id: parentPageId! },
-    title: [{ type: "text", text: { content: "NiboGym · Users & Goals" } }],
-    properties: {
-      "Telegram ID": { title: {} },
-      Name: { rich_text: {} },
-      Username: { rich_text: {} },
-      Goal: {
-        select: {
-          options: [
-            { name: "cut", color: "orange" },
-            { name: "maintain", color: "blue" },
-            { name: "bulk", color: "green" },
-          ],
-        },
+  const usersDb = await createDb("NiboGym · Users & Goals", {
+    "Telegram ID": { title: {} },
+    Name: { rich_text: {} },
+    Username: { rich_text: {} },
+    Goal: {
+      select: {
+        options: [
+          { name: "cut", color: "orange" },
+          { name: "maintain", color: "blue" },
+          { name: "bulk", color: "green" },
+        ],
       },
-      Activity: {
-        select: {
-          options: [
-            { name: "sedentary", color: "gray" },
-            { name: "light", color: "blue" },
-            { name: "moderate", color: "green" },
-            { name: "active", color: "yellow" },
-            { name: "very_active", color: "red" },
-          ],
-        },
-      },
-      Sex: {
-        select: {
-          options: [
-            { name: "male", color: "blue" },
-            { name: "female", color: "pink" },
-          ],
-        },
-      },
-      Age: { number: { format: "number" } },
-      "Height (cm)": { number: { format: "number" } },
-      "Weight (kg)": { number: { format: "number" } },
-      "Target Weight (kg)": { number: { format: "number" } },
-      Units: {
-        select: {
-          options: [
-            { name: "metric", color: "blue" },
-            { name: "imperial", color: "purple" },
-          ],
-        },
-      },
-      "Calorie Target": { number: { format: "number" } },
-      "Protein Target (g)": { number: { format: "number" } },
-      "Carbs Target (g)": { number: { format: "number" } },
-      "Fat Target (g)": { number: { format: "number" } },
-      "Water Target (ml)": { number: { format: "number" } },
-      Reminders: { checkbox: {} },
-      Plan: {
-        select: {
-          options: [
-            { name: "free", color: "gray" },
-            { name: "pro", color: "purple" },
-          ],
-        },
-      },
-      "Pro Expires At": { date: {} },
-      "Profile JSON": { rich_text: {} },
     },
-  } as any);
+    Activity: {
+      select: {
+        options: [
+          { name: "sedentary", color: "gray" },
+          { name: "light", color: "blue" },
+          { name: "moderate", color: "green" },
+          { name: "active", color: "yellow" },
+          { name: "very_active", color: "red" },
+        ],
+      },
+    },
+    Sex: {
+      select: {
+        options: [
+          { name: "male", color: "blue" },
+          { name: "female", color: "pink" },
+        ],
+      },
+    },
+    Age: { number: { format: "number" } },
+    "Height (cm)": { number: { format: "number" } },
+    "Weight (kg)": { number: { format: "number" } },
+    "Target Weight (kg)": { number: { format: "number" } },
+    Units: {
+      select: {
+        options: [
+          { name: "metric", color: "blue" },
+          { name: "imperial", color: "purple" },
+        ],
+      },
+    },
+    "Calorie Target": { number: { format: "number" } },
+    "Protein Target (g)": { number: { format: "number" } },
+    "Carbs Target (g)": { number: { format: "number" } },
+    "Fat Target (g)": { number: { format: "number" } },
+    "Water Target (ml)": { number: { format: "number" } },
+    Reminders: { checkbox: {} },
+    Plan: {
+      select: {
+        options: [
+          { name: "free", color: "gray" },
+          { name: "pro", color: "purple" },
+        ],
+      },
+    },
+    "Pro Expires At": { date: {} },
+    "Profile JSON": { rich_text: {} },
+  });
 
-  const exercisesDb = await notion.databases.create({
-    parent: { type: "page_id", page_id: parentPageId! },
-    title: [{ type: "text", text: { content: "NiboGym · Custom Exercises" } }],
-    properties: {
-      Name: { title: {} },
-      "Telegram ID": { rich_text: {} },
-      "Muscle Group": {
-        select: {
-          options: [
-            { name: "Chest", color: "red" },
-            { name: "Back", color: "blue" },
-            { name: "Legs", color: "green" },
-            { name: "Shoulders", color: "orange" },
-            { name: "Arms", color: "purple" },
-            { name: "Core", color: "yellow" },
-            { name: "Cardio", color: "pink" },
-          ],
-        },
+  const exercisesDb = await createDb("NiboGym · Custom Exercises", {
+    Name: { title: {} },
+    "Telegram ID": { rich_text: {} },
+    "Muscle Group": {
+      select: {
+        options: [
+          { name: "Chest", color: "red" },
+          { name: "Back", color: "blue" },
+          { name: "Legs", color: "green" },
+          { name: "Shoulders", color: "orange" },
+          { name: "Arms", color: "purple" },
+          { name: "Core", color: "yellow" },
+          { name: "Cardio", color: "pink" },
+        ],
       },
-      Equipment: {
-        select: {
-          options: [
-            { name: "Barbell", color: "gray" },
-            { name: "Dumbbell", color: "blue" },
-            { name: "Machine", color: "purple" },
-            { name: "Cable", color: "orange" },
-            { name: "Bodyweight", color: "green" },
-            { name: "Cardio", color: "pink" },
-          ],
-        },
-      },
-      Instructions: { rich_text: {} },
     },
-  } as any);
+    Equipment: {
+      select: {
+        options: [
+          { name: "Barbell", color: "gray" },
+          { name: "Dumbbell", color: "blue" },
+          { name: "Machine", color: "purple" },
+          { name: "Cable", color: "orange" },
+          { name: "Bodyweight", color: "green" },
+          { name: "Cardio", color: "pink" },
+        ],
+      },
+    },
+    Instructions: { rich_text: {} },
+  });
 
-  const routinesDb = await notion.databases.create({
-    parent: { type: "page_id", page_id: parentPageId! },
-    title: [{ type: "text", text: { content: "NiboGym · Routines" } }],
-    properties: {
-      "Routine Name": { title: {} },
-      "Telegram ID": { rich_text: {} },
-      Description: { rich_text: {} },
-      "Exercises JSON": { rich_text: {} },
-      "Updated At": { date: {} },
-    },
-  } as any);
+  const routinesDb = await createDb("NiboGym · Routines", {
+    "Routine Name": { title: {} },
+    "Telegram ID": { rich_text: {} },
+    Description: { rich_text: {} },
+    "Exercises JSON": { rich_text: {} },
+    "Updated At": { date: {} },
+  });
 
-  const workoutsDb = await notion.databases.create({
-    parent: { type: "page_id", page_id: parentPageId! },
-    title: [{ type: "text", text: { content: "NiboGym · Workout Sessions" } }],
-    properties: {
-      "Session Title": { title: {} },
-      "Telegram ID": { rich_text: {} },
-      "Routine ID": { rich_text: {} },
-      "Started At": { date: {} },
-      "Ended At": { date: {} },
-      "Duration (sec)": { number: { format: "number" } },
-      "Total Volume (kg)": { number: { format: "number" } },
-      "PRs Achieved": { number: { format: "number" } },
-      Notes: { rich_text: {} },
-      "Exercises JSON": { rich_text: {} },
-    },
-  } as any);
+  const workoutsDb = await createDb("NiboGym · Workout Sessions", {
+    "Session Title": { title: {} },
+    "Telegram ID": { rich_text: {} },
+    "Routine ID": { rich_text: {} },
+    "Started At": { date: {} },
+    "Ended At": { date: {} },
+    "Duration (sec)": { number: { format: "number" } },
+    "Total Volume (kg)": { number: { format: "number" } },
+    "PRs Achieved": { number: { format: "number" } },
+    Notes: { rich_text: {} },
+    "Exercises JSON": { rich_text: {} },
+  });
 
-  const foodsDb = await notion.databases.create({
-    parent: { type: "page_id", page_id: parentPageId! },
-    title: [{ type: "text", text: { content: "NiboGym · Foods & Saved Meals" } }],
-    properties: {
-      Name: { title: {} },
-      "Telegram ID": { rich_text: {} },
-      "Item Type": {
-        select: {
-          options: [
-            { name: "Food", color: "green" },
-            { name: "Saved Meal", color: "blue" },
-          ],
-        },
+  const foodsDb = await createDb("NiboGym · Foods & Saved Meals", {
+    Name: { title: {} },
+    "Telegram ID": { rich_text: {} },
+    "Item Type": {
+      select: {
+        options: [
+          { name: "Food", color: "green" },
+          { name: "Saved Meal", color: "blue" },
+        ],
       },
-      "Serving Size": { number: { format: "number" } },
-      "Serving Unit": { rich_text: {} },
-      Calories: { number: { format: "number" } },
-      "Protein (g)": { number: { format: "number" } },
-      "Carbs (g)": { number: { format: "number" } },
-      "Fat (g)": { number: { format: "number" } },
-      "Items JSON": { rich_text: {} },
     },
-  } as any);
+    "Serving Size": { number: { format: "number" } },
+    "Serving Unit": { rich_text: {} },
+    Calories: { number: { format: "number" } },
+    "Protein (g)": { number: { format: "number" } },
+    "Carbs (g)": { number: { format: "number" } },
+    "Fat (g)": { number: { format: "number" } },
+    "Items JSON": { rich_text: {} },
+  });
 
-  const nutritionDb = await notion.databases.create({
-    parent: { type: "page_id", page_id: parentPageId! },
-    title: [{ type: "text", text: { content: "NiboGym · Nutrition Logs" } }],
-    properties: {
-      "Food Name": { title: {} },
-      "Telegram ID": { rich_text: {} },
-      "Entry Type": {
-        select: {
-          options: [
-            { name: "Food", color: "green" },
-            { name: "Daily Snapshot", color: "blue" },
-          ],
-        },
+  const nutritionDb = await createDb("NiboGym · Nutrition Logs", {
+    "Food Name": { title: {} },
+    "Telegram ID": { rich_text: {} },
+    "Entry Type": {
+      select: {
+        options: [
+          { name: "Food", color: "green" },
+          { name: "Daily Snapshot", color: "blue" },
+        ],
       },
-      "Logged Date": { date: {} },
-      "Meal Type": {
-        select: {
-          options: [
-            { name: "breakfast", color: "yellow" },
-            { name: "lunch", color: "orange" },
-            { name: "dinner", color: "purple" },
-            { name: "snack", color: "green" },
-            { name: "snapshot", color: "gray" },
-          ],
-        },
-      },
-      "Food ID": { rich_text: {} },
-      Servings: { number: { format: "number" } },
-      "Serving Label": { rich_text: {} },
-      Calories: { number: { format: "number" } },
-      "Protein (g)": { number: { format: "number" } },
-      "Carbs (g)": { number: { format: "number" } },
-      "Fat (g)": { number: { format: "number" } },
-      "Water (ml)": { number: { format: "number" } },
     },
-  } as any);
+    "Logged Date": { date: {} },
+    "Meal Type": {
+      select: {
+        options: [
+          { name: "breakfast", color: "yellow" },
+          { name: "lunch", color: "orange" },
+          { name: "dinner", color: "purple" },
+          { name: "snack", color: "green" },
+          { name: "snapshot", color: "gray" },
+        ],
+      },
+    },
+    "Food ID": { rich_text: {} },
+    Servings: { number: { format: "number" } },
+    "Serving Label": { rich_text: {} },
+    Calories: { number: { format: "number" } },
+    "Protein (g)": { number: { format: "number" } },
+    "Carbs (g)": { number: { format: "number" } },
+    "Fat (g)": { number: { format: "number" } },
+    "Water (ml)": { number: { format: "number" } },
+  });
 
-  const metricsDb = await notion.databases.create({
-    parent: { type: "page_id", page_id: parentPageId! },
-    title: [{ type: "text", text: { content: "NiboGym · Body Metrics" } }],
-    properties: {
-      "Entry Title": { title: {} },
-      "Telegram ID": { rich_text: {} },
-      "Recorded Date": { date: {} },
-      "Weight (kg)": { number: { format: "number" } },
-      "Body Fat (%)": { number: { format: "number" } },
-      "Waist (cm)": { number: { format: "number" } },
-      Notes: { rich_text: {} },
-    },
-  } as any);
+  const metricsDb = await createDb("NiboGym · Body Metrics", {
+    "Entry Title": { title: {} },
+    "Telegram ID": { rich_text: {} },
+    "Recorded Date": { date: {} },
+    "Weight (kg)": { number: { format: "number" } },
+    "Body Fat (%)": { number: { format: "number" } },
+    "Waist (cm)": { number: { format: "number" } },
+    Notes: { rich_text: {} },
+  });
 
-  const paymentsDb = await notion.databases.create({
-    parent: { type: "page_id", page_id: parentPageId! },
-    title: [{ type: "text", text: { content: "NiboGym · Pro Payments" } }],
-    properties: {
-      "Payment ID": { title: {} },
-      "Telegram ID": { rich_text: {} },
-      Provider: {
-        select: {
-          options: [
-            { name: "telegram_stars", color: "purple" },
-            { name: "promo_code", color: "blue" },
-            { name: "manual_proof", color: "orange" },
-          ],
-        },
+  const paymentsDb = await createDb("NiboGym · Pro Payments", {
+    "Payment ID": { title: {} },
+    "Telegram ID": { rich_text: {} },
+    Provider: {
+      select: {
+        options: [
+          { name: "telegram_stars", color: "purple" },
+          { name: "promo_code", color: "blue" },
+          { name: "manual_proof", color: "orange" },
+        ],
       },
-      Amount: { rich_text: {} },
-      Currency: { rich_text: {} },
-      Status: {
-        select: {
-          options: [
-            { name: "pending", color: "yellow" },
-            { name: "approved", color: "green" },
-            { name: "rejected", color: "red" },
-          ],
-        },
-      },
-      Reference: { rich_text: {} },
-      "Proof URL": { url: {} },
-      "Created At": { date: {} },
-      "Resolved At": { date: {} },
     },
-  } as any);
+    Amount: { rich_text: {} },
+    Currency: { rich_text: {} },
+    Status: {
+      select: {
+        options: [
+          { name: "pending", color: "yellow" },
+          { name: "approved", color: "green" },
+          { name: "rejected", color: "red" },
+        ],
+      },
+    },
+    Reference: { rich_text: {} },
+    "Proof URL": { url: {} },
+    "Created At": { date: {} },
+    "Resolved At": { date: {} },
+  });
 
   console.log("🔗 Linking relational properties to Users...");
-  await notion.databases.update({
-    database_id: routinesDb.id,
+  const usersDsId = await getDataSourceId(usersDb.id, usersDb.dataSourceId);
+  const routinesDsId = await getDataSourceId(routinesDb.id, routinesDb.dataSourceId);
+  const workoutsDsId = await getDataSourceId(workoutsDb.id, workoutsDb.dataSourceId);
+
+  await notion.dataSources.update({
+    data_source_id: routinesDsId,
     properties: {
       User: {
         relation: {
-          database_id: usersDb.id,
+          data_source_id: usersDsId,
           type: "dual_property",
           dual_property: { synced_property_name: "Routines" },
         },
       },
     },
-  } as any);
+  });
 
-  await notion.databases.update({
-    database_id: workoutsDb.id,
+  await notion.dataSources.update({
+    data_source_id: workoutsDsId,
     properties: {
       User: {
         relation: {
-          database_id: usersDb.id,
+          data_source_id: usersDsId,
           type: "dual_property",
           dual_property: { synced_property_name: "Workout Sessions" },
         },
       },
     },
-  } as any);
+  });
+
+  const generatedVars: Record<string, string> = {
+    NOTION_USERS_DB_ID: usersDb.id,
+    NOTION_EXERCISES_DB_ID: exercisesDb.id,
+    NOTION_ROUTINES_DB_ID: routinesDb.id,
+    NOTION_WORKOUTS_DB_ID: workoutsDb.id,
+    NOTION_FOODS_DB_ID: foodsDb.id,
+    NOTION_NUTRITION_DB_ID: nutritionDb.id,
+    NOTION_METRICS_DB_ID: metricsDb.id,
+    NOTION_PAYMENTS_DB_ID: paymentsDb.id,
+  };
+
+  updateEnvFile(generatedVars);
 
   const envBlock = [
     `# NiboGym Notion Database IDs (generated ${new Date().toISOString()})`,
-    `NOTION_USERS_DB_ID=${usersDb.id}`,
-    `NOTION_EXERCISES_DB_ID=${exercisesDb.id}`,
-    `NOTION_ROUTINES_DB_ID=${routinesDb.id}`,
-    `NOTION_WORKOUTS_DB_ID=${workoutsDb.id}`,
-    `NOTION_FOODS_DB_ID=${foodsDb.id}`,
-    `NOTION_NUTRITION_DB_ID=${nutritionDb.id}`,
-    `NOTION_METRICS_DB_ID=${metricsDb.id}`,
-    `NOTION_PAYMENTS_DB_ID=${paymentsDb.id}`,
+    ...Object.entries(generatedVars).map(([k, v]) => `${k}=${v}`),
     "",
   ].join("\n");
 
   const outPath = path.resolve(__dirname, "../../.env.generated");
   fs.writeFileSync(outPath, envBlock, "utf8");
-  console.log("✅ All 8 NiboGym Notion databases created and linked!");
-  console.log(`📄 Saved database IDs to ${outPath}:\n`);
+  console.log("✅ All 8 NiboGym Notion databases created, linked, and saved to .env!");
   console.log(envBlock);
 }
 

@@ -6,6 +6,7 @@ import {
   Dumbbell,
   History,
   Minus,
+  Pencil,
   Play,
   Plus,
   Search,
@@ -22,9 +23,11 @@ import {
   type RoutineExercise,
   type SessionExercise,
   type SetType,
+  type UnitSystem,
   type WorkoutSession,
 } from '../lib/api';
 import { setTelegramClosingConfirmation, triggerHaptic } from '../lib/telegram';
+import { formatWeight, fromDisplayWeight, toDisplayWeight, weightUnit } from '../lib/units';
 
 export interface ActiveWorkoutState {
   routineId: string | null;
@@ -36,6 +39,7 @@ export interface ActiveWorkoutState {
 
 interface TrainViewProps {
   isPro: boolean;
+  units: UnitSystem;
   activeWorkout: ActiveWorkoutState | null;
   onChangeActiveWorkout: (next: ActiveWorkoutState | null) => void;
   onWorkoutCompleted: () => void;
@@ -85,6 +89,7 @@ function calculatePlatesPerSide(totalKg: number, barKg = 20): number[] {
 
 export const TrainView: React.FC<TrainViewProps> = ({
   isPro,
+  units,
   activeWorkout,
   onChangeActiveWorkout,
   onWorkoutCompleted,
@@ -98,19 +103,18 @@ export const TrainView: React.FC<TrainViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Exercise filter & picker
   const [searchQ, setSearchQ] = useState('');
   const [muscleFilter, setMuscleFilter] = useState<string>('All');
   const [showExercisePicker, setShowExercisePicker] = useState(false);
 
-  // Custom Exercise Modal
   const [showCustomExModal, setShowCustomExModal] = useState(false);
   const [customExName, setCustomExName] = useState('');
   const [customExMuscle, setCustomExMuscle] = useState<Exercise['muscleGroup']>('Chest');
   const [customExEquip, setCustomExEquip] = useState<Exercise['equipment']>('Dumbbell');
 
-  // Routine Builder Modal
+  // Routine Create / Edit Modal
   const [showRoutineModal, setShowRoutineModal] = useState(false);
+  const [editingRoutineId, setEditingRoutineId] = useState<string | undefined>(undefined);
   const [routineName, setRoutineName] = useState('');
   const [routineDesc, setRoutineDesc] = useState('');
   const [routineExercises, setRoutineExercises] = useState<RoutineExercise[]>([]);
@@ -121,6 +125,9 @@ export const TrainView: React.FC<TrainViewProps> = ({
   const [savingSession, setSavingSession] = useState(false);
   const [completedBanner, setCompletedBanner] = useState<WorkoutSession | null>(null);
   const [plateWeight, setPlateWeight] = useState<number | null>(null);
+
+  const unitLabel = weightUnit(units);
+  const stepDeltaKg = units === 'imperial' ? 2.268 : 2.5; // ~5 lbs or 2.5 kg
 
   const loadData = async () => {
     setLoading(true);
@@ -146,7 +153,6 @@ export const TrainView: React.FC<TrainViewProps> = ({
     loadData();
   }, []);
 
-  // Active workout elapsed timer & Telegram closing confirmation
   useEffect(() => {
     setTelegramClosingConfirmation(Boolean(activeWorkout));
     if (!activeWorkout) {
@@ -162,7 +168,6 @@ export const TrainView: React.FC<TrainViewProps> = ({
     return () => clearInterval(id);
   }, [activeWorkout?.startedAt]);
 
-  // Rest timer countdown
   useEffect(() => {
     if (restSecondsLeft <= 0) return;
     const id = setTimeout(() => {
@@ -187,6 +192,21 @@ export const TrainView: React.FC<TrainViewProps> = ({
       return true;
     });
   }, [exercises, muscleFilter, searchQ]);
+
+  const openRoutineModal = (routine?: Routine) => {
+    if (routine) {
+      setEditingRoutineId(routine.id);
+      setRoutineName(routine.name);
+      setRoutineDesc(routine.description);
+      setRoutineExercises(routine.exercises.map((e) => ({ ...e })));
+    } else {
+      setEditingRoutineId(undefined);
+      setRoutineName('');
+      setRoutineDesc('');
+      setRoutineExercises([]);
+    }
+    setShowRoutineModal(true);
+  };
 
   const startFromRoutine = (routine?: Routine) => {
     triggerHaptic('medium');
@@ -363,11 +383,13 @@ export const TrainView: React.FC<TrainViewProps> = ({
     if (!routineName.trim() || routineExercises.length === 0) return;
     try {
       await api.saveRoutine({
+        ...(editingRoutineId ? { id: editingRoutineId } : {}),
         name: routineName.trim(),
         description: routineDesc.trim(),
         exercises: routineExercises,
       });
       setShowRoutineModal(false);
+      setEditingRoutineId(undefined);
       setRoutineName('');
       setRoutineDesc('');
       setRoutineExercises([]);
@@ -383,6 +405,10 @@ export const TrainView: React.FC<TrainViewProps> = ({
     }
   };
 
+  const updateRoutineExercise = (idx: number, patch: Partial<RoutineExercise>) => {
+    setRoutineExercises((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  };
+
   // ============================================================================
   // ACTIVE WORKOUT MODE
   // ============================================================================
@@ -394,10 +420,9 @@ export const TrainView: React.FC<TrainViewProps> = ({
 
     return (
       <div className="space-y-4">
-        {/* Top Active Session Bar */}
         <div className="apple-glass-card rounded-3xl p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <input
                 type="text"
                 value={activeWorkout.name}
@@ -435,7 +460,14 @@ export const TrainView: React.FC<TrainViewProps> = ({
             </div>
           </div>
 
-          {/* Built-in Rest Timer Strip */}
+          <input
+            type="text"
+            value={activeWorkout.notes}
+            onChange={(e) => onChangeActiveWorkout({ ...activeWorkout, notes: e.target.value })}
+            placeholder="Session notes (e.g. felt strong, elbow tweak)..."
+            className="w-full apple-inset rounded-xl px-3 py-2 text-xs text-[#1d1d1f] dark:text-[#f5f5f7] focus:outline-none"
+          />
+
           <div className="apple-inset rounded-2xl px-3 py-2 flex items-center justify-between">
             <div className="flex items-center space-x-2">
               <Timer className={`w-4 h-4 ${restSecondsLeft > 0 ? 'text-[#0071e3] animate-pulse' : 'text-[#86868b]'}`} />
@@ -490,7 +522,6 @@ export const TrainView: React.FC<TrainViewProps> = ({
           </div>
         )}
 
-        {/* Logged Exercises */}
         {activeWorkout.exercises.map((ex, exIdx) => {
           const prev = prevStats[ex.exerciseId];
           return (
@@ -504,7 +535,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                       <>
                         <span>·</span>
                         <span className="text-[#0071e3] font-medium">
-                          Last: {prev.lastSets[0].weightKg}kg × {prev.lastSets[0].reps}
+                          Last: {formatWeight(prev.lastSets[0].weightKg, units)} × {prev.lastSets[0].reps}
                         </span>
                       </>
                     )}
@@ -526,10 +557,9 @@ export const TrainView: React.FC<TrainViewProps> = ({
                 </button>
               </div>
 
-              {/* Set Header */}
               <div className="grid grid-cols-12 gap-1.5 text-[10px] font-semibold uppercase text-[#86868b] px-1">
                 <div className="col-span-2">Set</div>
-                <div className="col-span-4 text-center">kg</div>
+                <div className="col-span-4 text-center">{unitLabel}</div>
                 <div className="col-span-4 text-center">Reps</div>
                 <div className="col-span-2 text-right">Done</div>
               </div>
@@ -557,11 +587,14 @@ export const TrainView: React.FC<TrainViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Weight stepper + input */}
                   <div className="col-span-4 flex items-center justify-center space-x-1">
                     <button
                       type="button"
-                      onClick={() => updateSet(exIdx, setIdx, { weightKg: Math.max(0, set.weightKg - 2.5) })}
+                      onClick={() =>
+                        updateSet(exIdx, setIdx, {
+                          weightKg: Math.max(0, Math.round((set.weightKg - stepDeltaKg) * 10) / 10),
+                        })
+                      }
                       className="w-6 h-7 rounded-lg bg-white/80 dark:bg-[#1c1c1e] flex items-center justify-center text-[#6e6e73]"
                     >
                       <Minus className="w-3 h-3" />
@@ -569,20 +602,27 @@ export const TrainView: React.FC<TrainViewProps> = ({
                     <input
                       type="number"
                       step="0.5"
-                      value={set.weightKg}
-                      onChange={(e) => updateSet(exIdx, setIdx, { weightKg: parseFloat(e.target.value) || 0 })}
+                      value={toDisplayWeight(set.weightKg, units)}
+                      onChange={(e) =>
+                        updateSet(exIdx, setIdx, {
+                          weightKg: fromDisplayWeight(parseFloat(e.target.value) || 0, units),
+                        })
+                      }
                       className="w-12 text-center bg-transparent text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] focus:outline-none"
                     />
                     <button
                       type="button"
-                      onClick={() => updateSet(exIdx, setIdx, { weightKg: set.weightKg + 2.5 })}
+                      onClick={() =>
+                        updateSet(exIdx, setIdx, {
+                          weightKg: Math.round((set.weightKg + stepDeltaKg) * 10) / 10,
+                        })
+                      }
                       className="w-6 h-7 rounded-lg bg-white/80 dark:bg-[#1c1c1e] flex items-center justify-center text-[#6e6e73]"
                     >
                       <Plus className="w-3 h-3" />
                     </button>
                   </div>
 
-                  {/* Reps stepper + input */}
                   <div className="col-span-4 flex items-center justify-center space-x-1">
                     <button
                       type="button"
@@ -652,7 +692,6 @@ export const TrainView: React.FC<TrainViewProps> = ({
           <span>Add Exercise</span>
         </button>
 
-        {/* Exercise Picker Sheet */}
         {showExercisePicker && (
           <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
             <div className="w-full max-w-md apple-glass-card rounded-3xl p-4 max-h-[82vh] flex flex-col space-y-3">
@@ -712,7 +751,6 @@ export const TrainView: React.FC<TrainViewProps> = ({
           </div>
         )}
 
-        {/* Pro Plate Calculator Modal */}
         {plateWeight !== null && (
           <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="w-full max-w-sm apple-glass-card rounded-3xl p-5 space-y-3">
@@ -736,7 +774,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                 className="w-full apple-inset rounded-xl px-3 py-2 text-sm font-bold text-center"
               />
               <div className="apple-inset rounded-2xl p-3 text-center">
-                <div className="text-[11px] text-[#6e6e73] mb-1.5">Load on EACH side:</div>
+                <div className="text-[11px] text-[#6e6e73] mb-1.5">Load on EACH side (kg plates):</div>
                 <div className="flex flex-wrap justify-center gap-1.5">
                   {calculatePlatesPerSide(plateWeight).length > 0 ? (
                     calculatePlatesPerSide(plateWeight).map((p, idx) => (
@@ -760,7 +798,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
   }
 
   // ============================================================================
-  // NORMAL TRAIN HUB (ROUTINES / EXERCISES / HISTORY)
+  // NORMAL TRAIN HUB
   // ============================================================================
   return (
     <div className="space-y-4">
@@ -775,7 +813,8 @@ export const TrainView: React.FC<TrainViewProps> = ({
                 Workout Saved! {completedBanner.prsAchieved > 0 ? `🔥 ${completedBanner.prsAchieved} New PR!` : ''}
               </div>
               <div className="text-xs text-[#6e6e73] dark:text-[#a1a1a6]">
-                {completedBanner.totalVolumeKg.toLocaleString()} kg volume · {formatDuration(completedBanner.durationSeconds)}
+                {toDisplayWeight(completedBanner.totalVolumeKg, units).toLocaleString()} {unitLabel} volume ·{' '}
+                {formatDuration(completedBanner.durationSeconds)}
               </div>
             </div>
           </div>
@@ -785,7 +824,6 @@ export const TrainView: React.FC<TrainViewProps> = ({
         </div>
       )}
 
-      {/* Segmented Control */}
       <div className="apple-segmented flex items-center">
         {(['routines', 'exercises', 'history'] as const).map((tab) => (
           <button
@@ -825,7 +863,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setShowRoutineModal(true)}
+              onClick={() => openRoutineModal()}
               className="px-4 py-3 rounded-2xl apple-glass-card text-xs font-bold text-[#0071e3] flex items-center space-x-1 apple-press"
             >
               <Plus className="w-4 h-4" />
@@ -847,16 +885,27 @@ export const TrainView: React.FC<TrainViewProps> = ({
                       <p className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] mt-0.5">{routine.description}</p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await api.deleteRoutine(routine.id);
-                      await loadData();
-                    }}
-                    className="text-[#86868b] hover:text-rose-500 p-1"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center space-x-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openRoutineModal(routine)}
+                      aria-label="Edit routine"
+                      className="text-[#86868b] hover:text-[#0071e3] p-1"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.deleteRoutine(routine.id);
+                        await loadData();
+                      }}
+                      aria-label="Delete routine"
+                      className="text-[#86868b] hover:text-rose-500 p-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">
@@ -936,7 +985,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
                   <p className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6]">{ex.instructions}</p>
                   {stat && (
                     <div className="text-[10px] font-semibold text-[#34c759] pt-0.5">
-                      Est. Best 1RM: {stat.best1RM} kg
+                      Est. Best 1RM: {formatWeight(stat.best1RM, units)}
                     </div>
                   )}
                 </div>
@@ -959,20 +1008,37 @@ export const TrainView: React.FC<TrainViewProps> = ({
           ) : (
             sessions.map((s) => (
               <div key={s.id} className="apple-glass-card rounded-3xl p-4 space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-start justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">{s.name}</h4>
                     <p className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6]">
-                      {s.startedAt.slice(0, 10)} · {formatDuration(s.durationSeconds)} · {s.totalVolumeKg.toLocaleString()} kg
+                      {s.startedAt.slice(0, 10)} · {formatDuration(s.durationSeconds)} ·{' '}
+                      {toDisplayWeight(s.totalVolumeKg, units).toLocaleString()} {unitLabel}
                     </p>
                   </div>
-                  {s.prsAchieved > 0 && (
-                    <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500 text-[10px] font-bold flex items-center space-x-1">
-                      <Sparkles className="w-3 h-3" />
-                      <span>{s.prsAchieved} PR</span>
-                    </span>
-                  )}
+                  <div className="flex items-center space-x-1.5 shrink-0">
+                    {s.prsAchieved > 0 && (
+                      <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-500 text-[10px] font-bold flex items-center space-x-1">
+                        <Sparkles className="w-3 h-3" />
+                        <span>{s.prsAchieved} PR</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.deleteSession(s.id);
+                        await loadData();
+                      }}
+                      aria-label="Delete session"
+                      className="text-[#86868b] hover:text-rose-500 p-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
+                {s.notes && (
+                  <p className="text-[11px] italic text-[#6e6e73] dark:text-[#a1a1a6]">{s.notes}</p>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   {s.exercises.map((ex, i) => (
                     <span key={i} className="px-2 py-0.5 rounded-lg apple-inset text-[10px] text-[#6e6e73] dark:text-[#a1a1a6]">
@@ -986,7 +1052,6 @@ export const TrainView: React.FC<TrainViewProps> = ({
         </div>
       )}
 
-      {/* Create Custom Exercise Modal */}
       {showCustomExModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <form onSubmit={handleCreateCustomExercise} className="w-full max-w-sm apple-glass-card rounded-3xl p-5 space-y-3">
@@ -1031,14 +1096,13 @@ export const TrainView: React.FC<TrainViewProps> = ({
         </div>
       )}
 
-      {/* Create Routine Modal */}
       {showRoutineModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
-          <form onSubmit={handleSaveRoutine} className="w-full max-w-md apple-glass-card rounded-3xl p-5 max-h-[85vh] flex flex-col space-y-3">
+          <form onSubmit={handleSaveRoutine} className="w-full max-w-md apple-glass-card rounded-3xl p-5 max-h-[88vh] flex flex-col space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <Dumbbell className="w-4 h-4 text-[#0071e3]" />
-                <h3 className="text-sm font-bold">Create Routine Split</h3>
+                <h3 className="text-sm font-bold">{editingRoutineId ? 'Edit Routine Split' : 'Create Routine Split'}</h3>
               </div>
               <button type="button" onClick={() => setShowRoutineModal(false)}>
                 <X className="w-4 h-4 text-[#86868b]" />
@@ -1059,8 +1123,67 @@ export const TrainView: React.FC<TrainViewProps> = ({
               placeholder="Short description (optional)"
               className="w-full apple-inset rounded-xl px-3 py-2 text-xs"
             />
+
+            {/* Selected Exercises with Set / Rep / Rest Customization */}
+            {routineExercises.length > 0 && (
+              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                {routineExercises.map((re, idx) => (
+                  <div key={`${re.exerciseId}-${idx}`} className="apple-inset rounded-xl p-2 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span className="truncate">{re.exerciseName}</span>
+                      <button
+                        type="button"
+                        onClick={() => setRoutineExercises((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-rose-500 p-0.5"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                      <div className="flex items-center space-x-1 bg-white dark:bg-[#1c1c1e] rounded-lg px-2 py-1">
+                        <span className="text-[#86868b]">Sets:</span>
+                        <input
+                          type="number"
+                          min="1"
+                          max="15"
+                          value={re.targetSets}
+                          onChange={(e) =>
+                            updateRoutineExercise(idx, { targetSets: Math.max(1, parseInt(e.target.value, 10) || 1) })
+                          }
+                          className="w-8 bg-transparent font-bold text-center focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex items-center space-x-1 bg-white dark:bg-[#1c1c1e] rounded-lg px-2 py-1">
+                        <span className="text-[#86868b]">Reps:</span>
+                        <input
+                          type="text"
+                          value={re.targetReps}
+                          onChange={(e) => updateRoutineExercise(idx, { targetReps: e.target.value })}
+                          className="w-10 bg-transparent font-bold text-center focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex items-center space-x-1 bg-white dark:bg-[#1c1c1e] rounded-lg px-2 py-1">
+                        <span className="text-[#86868b]">Rest:</span>
+                        <input
+                          type="number"
+                          step="15"
+                          min="15"
+                          max="600"
+                          value={re.restSeconds}
+                          onChange={(e) =>
+                            updateRoutineExercise(idx, { restSeconds: Math.max(15, parseInt(e.target.value, 10) || 60) })
+                          }
+                          className="w-10 bg-transparent font-bold text-center focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="text-[11px] font-semibold text-[#6e6e73]">
-              Tap exercises below to add ({routineExercises.length} selected):
+              Tap movements to add/remove ({routineExercises.length} selected):
             </div>
             <div className="flex-1 overflow-y-auto space-y-1.5">
               {exercises.map((ex) => {
@@ -1101,7 +1224,7 @@ export const TrainView: React.FC<TrainViewProps> = ({
               disabled={!routineName.trim() || routineExercises.length === 0}
               className="w-full py-2.5 rounded-xl apple-button-primary text-xs font-bold disabled:opacity-50"
             >
-              Save Routine
+              {editingRoutineId ? 'Save Changes' : 'Save Routine'}
             </button>
           </form>
         </div>

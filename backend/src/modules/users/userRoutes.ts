@@ -79,5 +79,16 @@ export function createUserRouter(userService: UserService) {
     }
   });
 
+  router.post("/sync", async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
+      userService.clearCache(req.telegramUser.id);
+      const profile = await userService.getOrCreateUser(req.telegramUser);
+      res.json({ success: true, profile, isPro: isUserProActive(profile) });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
   return router;
 }

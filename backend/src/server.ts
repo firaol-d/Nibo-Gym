@@ -1,6 +1,6 @@
 import { env } from "./config/env.js";
 import { createApp } from "./app.js";
-import { BOT_COMMANDS, hasRealBotToken } from "./modules/bot/bot.js";
+import { BOT_COMMANDS, hasRealBotToken, shouldUseWebhook } from "./modules/bot/bot.js";
 import { startScheduler } from "./modules/cron/scheduler.js";
 
 const { app, store, nutritionService, bot } = createApp();
@@ -29,10 +29,7 @@ if (env.NODE_ENV !== "test" && hasRealBotToken()) {
     }
   };
 
-  const isProduction = env.NODE_ENV === "production";
-  const hasHttpsUrl = Boolean(env.WEBAPP_URL && env.WEBAPP_URL.startsWith("https://"));
-  const shouldRunWebhook =
-    env.USE_WEBHOOK === "true" || (env.USE_WEBHOOK === "auto" && isProduction && hasHttpsUrl);
+  const shouldRunWebhook = shouldUseWebhook();
 
   if (shouldRunWebhook && env.WEBAPP_URL) {
     const webhookUrl = `${env.WEBAPP_URL.replace(/\/+$/, "")}/api/bot/webhook`;

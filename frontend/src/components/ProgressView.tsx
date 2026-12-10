@@ -4,6 +4,7 @@ import {
   Award,
   Calculator,
   Crown,
+  RefreshCw,
   Scale,
   Trash2,
   TrendingUp,
@@ -14,9 +15,11 @@ import {
   type AnalyticsResponse,
   type FitnessGoal,
   type Sex,
+  type UnitSystem,
   type UserProfile,
 } from '../lib/api';
 import { triggerHaptic } from '../lib/telegram';
+import { formatWeight, fromDisplayWeight, toDisplayWeight, weightUnit } from '../lib/units';
 
 interface ProgressViewProps {
   profile: UserProfile;
@@ -35,18 +38,24 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [days, setDays] = useState<number>(30);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
 
-  // Body weigh-in form
-  const [weightInput, setWeightInput] = useState(String(profile.currentWeightKg));
+  const [weightInput, setWeightInput] = useState(
+    String(toDisplayWeight(profile.currentWeightKg, profile.units))
+  );
   const [bodyFatInput, setBodyFatInput] = useState('');
   const [waistInput, setWaistInput] = useState('');
 
-  // Profile / Goal form
   const [age, setAge] = useState(String(profile.age));
   const [sex, setSex] = useState<Sex>(profile.sex);
   const [heightCm, setHeightCm] = useState(String(profile.heightCm));
-  const [currentWeightKg, setCurrentWeightKg] = useState(String(profile.currentWeightKg));
-  const [targetWeightKg, setTargetWeightKg] = useState(String(profile.targetWeightKg));
+  const [currentWeightKg, setCurrentWeightKg] = useState(
+    String(toDisplayWeight(profile.currentWeightKg, profile.units))
+  );
+  const [targetWeightKg, setTargetWeightKg] = useState(
+    String(toDisplayWeight(profile.targetWeightKg, profile.units))
+  );
+  const [units, setUnits] = useState<UnitSystem>(profile.units);
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(profile.activityLevel);
   const [goal, setGoal] = useState<FitnessGoal>(profile.goal);
   const [calorieTarget, setCalorieTarget] = useState(String(profile.calorieTarget));
@@ -71,12 +80,25 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     loadAnalytics(days);
   }, [days]);
 
+  const handleUnitSwitch = (nextUnit: UnitSystem) => {
+    if (nextUnit === units) return;
+    triggerHaptic('light');
+    const curKg = fromDisplayWeight(parseFloat(currentWeightKg) || profile.currentWeightKg, units);
+    const tgtKg = fromDisplayWeight(parseFloat(targetWeightKg) || profile.targetWeightKg, units);
+    const bodyKg = fromDisplayWeight(parseFloat(weightInput) || profile.currentWeightKg, units);
+    setUnits(nextUnit);
+    setCurrentWeightKg(String(toDisplayWeight(curKg, nextUnit)));
+    setTargetWeightKg(String(toDisplayWeight(tgtKg, nextUnit)));
+    setWeightInput(String(toDisplayWeight(bodyKg, nextUnit)));
+  };
+
   const handleLogBodyMetric = async (e: React.FormEvent) => {
     e.preventDefault();
-    const w = parseFloat(weightInput);
-    if (!Number.isFinite(w) || w < 25 || w > 350) return;
+    const raw = parseFloat(weightInput);
+    const kg = fromDisplayWeight(raw, profile.units);
+    if (!Number.isFinite(kg) || kg < 25 || kg > 350) return;
     await api.logWeight({
-      weightKg: w,
+      weightKg: kg,
       bodyFatPct: bodyFatInput ? parseFloat(bodyFatInput) : null,
       waistCm: waistInput ? parseFloat(waistInput) : null,
     });
@@ -91,12 +113,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   const handleSaveProfile = async (recalculateTargets: boolean) => {
     setSavingProfile(true);
     try {
+      const curKg = fromDisplayWeight(parseFloat(currentWeightKg) || profile.currentWeightKg, units);
+      const tgtKg = fromDisplayWeight(parseFloat(targetWeightKg) || profile.targetWeightKg, units);
       const res = await api.updateProfile({
         age: parseInt(age, 10) || profile.age,
         sex,
         heightCm: parseFloat(heightCm) || profile.heightCm,
-        currentWeightKg: parseFloat(currentWeightKg) || profile.currentWeightKg,
-        targetWeightKg: parseFloat(targetWeightKg) || profile.targetWeightKg,
+        currentWeightKg: curKg,
+        targetWeightKg: tgtKg,
+        units,
         activityLevel,
         goal,
         remindersEnabled,
@@ -123,7 +148,21 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     }
   };
 
-  // Weight SVG chart helper
+  const handleSyncNotion = async () => {
+    setSyncing(true);
+    triggerHaptic('light');
+    try {
+      const res = await api.syncNotion();
+      onProfileUpdated(res.profile, res.isPro);
+      await loadAnalytics(days);
+      triggerHaptic('success');
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 2000);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const weightSeries = analytics?.weightSeries || [];
   const renderWeightChart = () => {
     if (weightSeries.length < 2) {
@@ -133,7 +172,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
       );
     }
-    const vals = weightSeries.flatMap((p) => [p.weightKg, p.rolling7DayKg]);
+    const vals = weightSeries.flatMap((p) => [
+      toDisplayWeight(p.weightKg, profile.units),
+      toDisplayWeight(p.rolling7DayKg, profile.units),
+    ]);
     const min = Math.min(...vals) - 0.5;
     const max = Math.max(...vals) + 0.5;
     const span = Math.max(1, max - min);
@@ -143,8 +185,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     const toX = (i: number) => (i / Math.max(1, weightSeries.length - 1)) * (width - 20) + 10;
     const toY = (v: number) => height - 14 - ((v - min) / span) * (height - 28);
 
-    const rawPoints = weightSeries.map((p, i) => `${toX(i)},${toY(p.weightKg)}`).join(' ');
-    const avgPoints = weightSeries.map((p, i) => `${toX(i)},${toY(p.rolling7DayKg)}`).join(' ');
+    const rawPoints = weightSeries
+      .map((p, i) => `${toX(i)},${toY(toDisplayWeight(p.weightKg, profile.units))}`)
+      .join(' ');
+    const avgPoints = weightSeries
+      .map((p, i) => `${toX(i)},${toY(toDisplayWeight(p.rolling7DayKg, profile.units))}`)
+      .join(' ');
 
     return (
       <div className="space-y-1.5">
@@ -165,12 +211,20 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             points={avgPoints}
           />
           {weightSeries.map((p, i) => (
-            <circle key={p.date + i} cx={toX(i)} cy={toY(p.weightKg)} r="2.5" fill="#0071e3" />
+            <circle
+              key={p.date + i}
+              cx={toX(i)}
+              cy={toY(toDisplayWeight(p.weightKg, profile.units))}
+              r="2.5"
+              fill="#0071e3"
+            />
           ))}
         </svg>
         <div className="flex items-center justify-between text-[10px] text-[#6e6e73] px-1">
           <span>{weightSeries[0]?.date}</span>
-          <span className="text-[#0071e3] font-semibold">Blue = 7-day rolling avg</span>
+          <span className="text-[#0071e3] font-semibold">
+            Blue = 7-day avg ({weightUnit(profile.units)})
+          </span>
           <span>{weightSeries[weightSeries.length - 1]?.date}</span>
         </div>
       </div>
@@ -205,7 +259,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
       {subTab === 'analytics' && (
         <div className="space-y-4">
-          {/* Range Switcher */}
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
               Performance & Trends
@@ -238,7 +291,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             </div>
           ) : (
             <>
-              {/* Weight Trend Card */}
               <div className="apple-glass-card rounded-3xl p-4 space-y-2">
                 <div className="flex items-center space-x-2">
                   <TrendingUp className="w-4 h-4 text-[#0071e3]" />
@@ -247,7 +299,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 {renderWeightChart()}
               </div>
 
-              {/* Weekly Muscle Volume */}
               <div className="apple-glass-card rounded-3xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center space-x-2">
@@ -255,7 +306,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     <h3 className="text-sm font-bold">7-Day Muscle Sets</h3>
                   </div>
                   <span className="text-[11px] font-semibold text-[#6e6e73]">
-                    {analytics?.weeklyVolumeKg.toLocaleString() ?? 0} kg total
+                    {formatWeight(analytics?.weeklyVolumeKg ?? 0, profile.units)} total
                   </span>
                 </div>
                 {Object.keys(analytics?.muscleSets || {}).length === 0 ? (
@@ -280,7 +331,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 )}
               </div>
 
-              {/* Strength 1RM Highlights */}
               <div className="apple-glass-card rounded-3xl p-4 space-y-2.5">
                 <div className="flex items-center space-x-2">
                   <Award className="w-4 h-4 text-amber-500" />
@@ -300,8 +350,12 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                           <div className="text-[10px] text-[#6e6e73]">{t.points.length} logged sessions</div>
                         </div>
                         <div className="text-right">
-                          <div className="text-xs font-bold text-[#0071e3]">{t.best1RM} kg PR</div>
-                          <div className="text-[10px] text-[#6e6e73]">Latest: {t.latest1RM} kg</div>
+                          <div className="text-xs font-bold text-[#0071e3]">
+                            {formatWeight(t.best1RM, profile.units)} PR
+                          </div>
+                          <div className="text-[10px] text-[#6e6e73]">
+                            Latest: {formatWeight(t.latest1RM, profile.units)}
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -318,7 +372,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           <form onSubmit={handleLogBodyMetric} className="apple-glass-card rounded-3xl p-4 space-y-3">
             <div className="flex items-center space-x-2">
               <Scale className="w-4 h-4 text-purple-500" />
-              <h3 className="text-sm font-bold">Log Body Check-In</h3>
+              <h3 className="text-sm font-bold">Log Body Check-In ({weightUnit(profile.units)})</h3>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <input
@@ -327,7 +381,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 required
                 value={weightInput}
                 onChange={(e) => setWeightInput(e.target.value)}
-                placeholder="Weight (kg)"
+                placeholder={`Weight (${weightUnit(profile.units)})`}
                 className="apple-inset rounded-xl px-3 py-2 text-xs font-semibold"
               />
               <input
@@ -359,7 +413,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 className="apple-glass-card rounded-2xl px-4 py-3 flex items-center justify-between"
               >
                 <div>
-                  <div className="text-xs font-bold">{m.weightKg} kg</div>
+                  <div className="text-xs font-bold">{formatWeight(m.weightKg, profile.units)}</div>
                   <div className="text-[10px] text-[#6e6e73]">
                     {m.recordedDate}
                     {m.bodyFatPct ? ` · ${m.bodyFatPct}% BF` : ''}
@@ -409,7 +463,26 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 <Calculator className="w-4 h-4 text-[#0071e3]" />
                 <h3 className="text-sm font-bold">TDEE & Macro Goals</h3>
               </div>
-              {savedToast && <span className="text-xs font-bold text-[#34c759]">Saved!</span>}
+              {savedToast && <span className="text-xs font-bold text-[#34c759]">Synced!</span>}
+            </div>
+
+            {/* Unit System Switcher */}
+            <div className="flex items-center justify-between apple-inset rounded-2xl p-2">
+              <span className="text-xs font-semibold pl-1.5">Weight Units</span>
+              <div className="apple-segmented flex items-center p-0.5">
+                {(['metric', 'imperial'] as const).map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => handleUnitSwitch(u)}
+                    className={`px-3 py-1 rounded-full text-[11px] font-semibold ${
+                      units === u ? 'bg-white dark:bg-[#323236] shadow-xs' : 'text-[#6e6e73]'
+                    }`}
+                  >
+                    {u === 'metric' ? 'kg / cm' : 'lbs'}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -443,7 +516,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-[10px] font-semibold text-[#6e6e73]">Weight (kg)</label>
+                <label className="text-[10px] font-semibold text-[#6e6e73]">
+                  Weight ({weightUnit(units)})
+                </label>
                 <input
                   type="number"
                   step="0.1"
@@ -453,7 +528,9 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                 />
               </div>
               <div>
-                <label className="text-[10px] font-semibold text-[#6e6e73]">Target Weight (kg)</label>
+                <label className="text-[10px] font-semibold text-[#6e6e73]">
+                  Target ({weightUnit(units)})
+                </label>
                 <input
                   type="number"
                   step="0.1"
@@ -474,20 +551,21 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   <option value="bulk">Lean Bulk</option>
                 </select>
               </div>
-              <div>
-                <label className="text-[10px] font-semibold text-[#6e6e73]">Activity</label>
-                <select
-                  value={activityLevel}
-                  onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
-                  className="w-full apple-inset rounded-xl px-3 py-2 text-xs mt-0.5"
-                >
-                  <option value="sedentary">Sedentary</option>
-                  <option value="light">Light (1-2x/wk)</option>
-                  <option value="moderate">Moderate (3-5x/wk)</option>
-                  <option value="active">Active (6-7x/wk)</option>
-                  <option value="very_active">Athlete (2x/day)</option>
-                </select>
-              </div>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-semibold text-[#6e6e73]">Activity Level</label>
+              <select
+                value={activityLevel}
+                onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
+                className="w-full apple-inset rounded-xl px-3 py-2 text-xs mt-0.5"
+              >
+                <option value="sedentary">Sedentary</option>
+                <option value="light">Light (1-2x/wk)</option>
+                <option value="moderate">Moderate (3-5x/wk)</option>
+                <option value="active">Active (6-7x/wk)</option>
+                <option value="very_active">Athlete (2x/day)</option>
+              </select>
             </div>
 
             <button
@@ -548,14 +626,25 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               />
             </div>
 
-            <button
-              type="button"
-              disabled={savingProfile}
-              onClick={() => handleSaveProfile(false)}
-              className="w-full py-2.5 rounded-xl apple-button-primary text-xs font-bold"
-            >
-              {savingProfile ? 'Saving...' : 'Save Custom Targets'}
-            </button>
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                disabled={savingProfile}
+                onClick={() => handleSaveProfile(false)}
+                className="flex-1 py-2.5 rounded-xl apple-button-primary text-xs font-bold"
+              >
+                {savingProfile ? 'Saving...' : 'Save Settings'}
+              </button>
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={handleSyncNotion}
+                className="px-3.5 py-2.5 rounded-xl apple-inset text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] flex items-center space-x-1 apple-press"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                <span>Sync</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

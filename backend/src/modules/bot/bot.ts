@@ -18,6 +18,7 @@ export interface BotDependencies {
 export const BOT_COMMANDS = [
   { command: "start", description: "Open NiboGym Mini App" },
   { command: "today", description: "Today's calories, macros & water" },
+  { command: "eat", description: "Quick log food (e.g. /eat 2 eggs and 50g oats)" },
   { command: "logweight", description: "Quick log morning weight (e.g. /logweight 75.4)" },
   { command: "pro", description: "Upgrade to NiboGym Pro" },
   { command: "export", description: "Export weekly summary to chat (Pro)" },
@@ -37,6 +38,15 @@ export function hasRealBotToken(token = env.TELEGRAM_BOT_TOKEN): boolean {
       !token.startsWith("REPLACE_") &&
       !token.includes("YourBotTokenHere") &&
       token.includes(":")
+  );
+}
+
+export function shouldUseWebhook(): boolean {
+  const isProduction = env.NODE_ENV === "production";
+  const hasHttpsUrl = Boolean(env.WEBAPP_URL && env.WEBAPP_URL.startsWith("https://"));
+  return (
+    env.USE_WEBHOOK === "true" ||
+    (env.USE_WEBHOOK === "auto" && isProduction && hasHttpsUrl)
   );
 }
 
@@ -70,6 +80,7 @@ export function createBot(options: BotDependencies = {}): Bot {
         `Track workouts, progressive overload, daily calories, macros, and body metrics — all synced cleanly to your Notion workspace.\n\n` +
         `*Quick Chat Commands:*\n` +
         `• \`/today\` — Live calorie & macro summary\n` +
+        `• \`/eat 2 eggs and 50g oats\` — Quick log food\n` +
         `• \`/logweight 75.4\` — Log today's weigh-in\n` +
         `• \`/pro\` — Unlock NiboGym Pro\n` +
         `• \`/export\` — Weekly fitness report (Pro)`,
@@ -100,6 +111,46 @@ export function createBot(options: BotDependencies = {}): Bot {
         `🍚 *Carbs:* ${summary.consumed.carbsG}g / ${summary.targets.carbsG}g\n` +
         `🥑 *Fat:* ${summary.consumed.fatG}g / ${summary.targets.fatG}g\n` +
         `💧 *Water:* ${summary.consumed.waterMl} / ${summary.targets.waterMl} ml`,
+      { parse_mode: "Markdown" }
+    );
+  });
+
+  bot.command("eat", async (ctx) => {
+    if (!ctx.from || !deps.nutritionService) return;
+    const text = (ctx.match || "").trim();
+    if (!text) {
+      return ctx.reply(
+        "Usage: `/eat 2 eggs and 50g oats`\nYou can also specify a meal: `/eat lunch: 200g chicken breast and 150g white rice`",
+        { parse_mode: "Markdown" }
+      );
+    }
+
+    const tgUser = {
+      id: ctx.from.id,
+      firstName: ctx.from.first_name || "Athlete",
+      lastName: ctx.from.last_name,
+      username: ctx.from.username,
+    };
+
+    const result = await deps.nutritionService.logNaturalText(tgUser, text);
+    if (result.logged.length === 0) {
+      return ctx.reply(
+        `🤔 I couldn't match "${text}" to any known foods yet. Try simpler names like \`2 eggs\`, \`150g chicken breast\`, \`1 banana\`, or log it inside the Mini App!`,
+        { parse_mode: "Markdown" }
+      );
+    }
+
+    const summary = await deps.nutritionService.getDailySummary(tgUser);
+    const remaining = summary.targets.calories - summary.consumed.calories;
+    const lines = result.logged
+      .map((l) => `• *${l.name}* (${l.servingLabel}) — ${l.calories} kcal (${l.proteinG}g P)`)
+      .join("\n");
+    const unmatchedNote =
+      result.unmatched.length > 0 ? `\n⚠️ Skipped unrecognized: _${result.unmatched.join(", ")}_` : "";
+
+    await ctx.reply(
+      `🍽️ *Logged to ${result.mealType}:*\n${lines}${unmatchedNote}\n\n` +
+        `🔥 *Today:* ${summary.consumed.calories} / ${summary.targets.calories} kcal (${remaining >= 0 ? `${remaining} left` : `${Math.abs(remaining)} over`})`,
       { parse_mode: "Markdown" }
     );
   });

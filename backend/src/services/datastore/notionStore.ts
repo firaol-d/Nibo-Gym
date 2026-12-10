@@ -25,6 +25,13 @@ export interface NotionDatabaseIds {
   paymentsDbId: string;
 }
 
+const DEFAULT_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes so manual Notion edits sync quickly
+
+interface CachedEntry<T> {
+  fetchedAt: number;
+  value: T;
+}
+
 function getTitle(prop: any): string {
   return Array.isArray(prop?.title) ? prop.title.map((t: any) => t.plain_text || "").join("") : "";
 }
@@ -68,29 +75,57 @@ function safeJsonParse<T>(raw: string, fallback: T): T {
   }
 }
 
-/**
- * Notion-backed datastore implementing NiboStore with read-through caching
- * so Mini App tab switches stay sub-10ms while persisting all records in Notion.
- */
 export class NotionStore implements NiboStore {
   readonly kind = "notion" as const;
   private notion: ResilientNotionClient;
   private dbs: NotionDatabaseIds;
+  private ttlMs: number;
 
-  // Lightweight per-user caches
-  private userCache = new Map<number, { pageId: string; data: UserProfile }>();
-  private routinesCache = new Map<number, Routine[]>();
-  private sessionsCache = new Map<number, WorkoutSession[]>();
-  private customExercisesCache = new Map<number, Exercise[]>();
-  private customFoodsCache = new Map<number, FoodItem[]>();
-  private savedMealsCache = new Map<number, SavedMeal[]>();
-  private metricsCache = new Map<number, BodyMetric[]>();
-  private nutritionCache = new Map<string, NutritionLog[]>(); // key: `${telegramId}:${date}`
-  private snapshotCache = new Map<string, { pageId: string; data: DailyTargetSnapshot }>();
+  private userCache = new Map<number, CachedEntry<{ pageId: string; data: UserProfile }>>();
+  private routinesCache = new Map<number, CachedEntry<Routine[]>>();
+  private sessionsCache = new Map<number, CachedEntry<WorkoutSession[]>>();
+  private customExercisesCache = new Map<number, CachedEntry<Exercise[]>>();
+  private customFoodsCache = new Map<number, CachedEntry<FoodItem[]>>();
+  private savedMealsCache = new Map<number, CachedEntry<SavedMeal[]>>();
+  private metricsCache = new Map<number, CachedEntry<BodyMetric[]>>();
+  private nutritionCache = new Map<string, CachedEntry<NutritionLog[]>>();
+  private snapshotCache = new Map<string, CachedEntry<{ pageId: string; data: DailyTargetSnapshot }>>();
 
-  constructor(notion: ResilientNotionClient, dbs: NotionDatabaseIds) {
+  constructor(notion: ResilientNotionClient, dbs: NotionDatabaseIds, ttlMs = DEFAULT_CACHE_TTL_MS) {
     this.notion = notion;
     this.dbs = dbs;
+    this.ttlMs = ttlMs;
+  }
+
+  private getFresh<K, T>(map: Map<K, CachedEntry<T>>, key: K): T | null {
+    const entry = map.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.fetchedAt > this.ttlMs) {
+      map.delete(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  private setFresh<K, T>(map: Map<K, CachedEntry<T>>, key: K, value: T): T {
+    map.set(key, { fetchedAt: Date.now(), value });
+    return value;
+  }
+
+  clearUserCache(telegramId: number): void {
+    this.userCache.delete(telegramId);
+    this.routinesCache.delete(telegramId);
+    this.sessionsCache.delete(telegramId);
+    this.customExercisesCache.delete(telegramId);
+    this.customFoodsCache.delete(telegramId);
+    this.savedMealsCache.delete(telegramId);
+    this.metricsCache.delete(telegramId);
+    for (const key of this.nutritionCache.keys()) {
+      if (key.startsWith(`${telegramId}:`)) this.nutritionCache.delete(key);
+    }
+    for (const key of this.snapshotCache.keys()) {
+      if (key.startsWith(`${telegramId}:`)) this.snapshotCache.delete(key);
+    }
   }
 
   private mapUserPage(page: any): UserProfile {
@@ -123,7 +158,7 @@ export class NotionStore implements NiboStore {
   }
 
   async getUser(telegramId: number): Promise<UserProfile | null> {
-    const cached = this.userCache.get(telegramId);
+    const cached = this.getFresh(this.userCache, telegramId);
     if (cached) return cached.data;
 
     const pages = await this.notion.queryAllPages(this.dbs.usersDbId, {
@@ -131,12 +166,15 @@ export class NotionStore implements NiboStore {
     });
     if (pages.length === 0) return null;
     const profile = this.mapUserPage(pages[0]);
-    this.userCache.set(telegramId, { pageId: pages[0].id, data: profile });
+    this.setFresh(this.userCache, telegramId, { pageId: pages[0].id, data: profile });
     return profile;
   }
 
   async upsertUser(profile: UserProfile): Promise<UserProfile> {
-    const existing = this.userCache.get(profile.telegramId) ?? (await this.findUserPage(profile.telegramId));
+    const existing =
+      this.getFresh(this.userCache, profile.telegramId) ??
+      (await this.findUserPage(profile.telegramId));
+
     const properties: any = {
       "Telegram ID": { title: toRichTextChunks(String(profile.telegramId)) },
       Name: { rich_text: toRichTextChunks(profile.firstName) },
@@ -162,13 +200,13 @@ export class NotionStore implements NiboStore {
 
     if (existing) {
       await this.notion.updatePage({ page_id: existing.pageId, properties });
-      this.userCache.set(profile.telegramId, { pageId: existing.pageId, data: profile });
+      this.setFresh(this.userCache, profile.telegramId, { pageId: existing.pageId, data: profile });
     } else {
       const created = await this.notion.createPage({
         parent: { database_id: this.dbs.usersDbId },
         properties,
       });
-      this.userCache.set(profile.telegramId, { pageId: created.id, data: profile });
+      this.setFresh(this.userCache, profile.telegramId, { pageId: created.id, data: profile });
     }
 
     return profile;
@@ -181,7 +219,7 @@ export class NotionStore implements NiboStore {
     if (pages.length === 0) return null;
     const data = this.mapUserPage(pages[0]);
     const entry = { pageId: pages[0].id, data };
-    this.userCache.set(telegramId, entry);
+    this.setFresh(this.userCache, telegramId, entry);
     return entry;
   }
 
@@ -193,7 +231,7 @@ export class NotionStore implements NiboStore {
   }
 
   async listExercises(telegramId: number): Promise<Exercise[]> {
-    let custom = this.customExercisesCache.get(telegramId);
+    let custom = this.getFresh(this.customExercisesCache, telegramId);
     if (!custom) {
       const pages = await this.notion.queryAllPages(this.dbs.exercisesDbId, {
         filter: { property: "Telegram ID", rich_text: { equals: String(telegramId) } },
@@ -210,7 +248,7 @@ export class NotionStore implements NiboStore {
           isCustom: true,
         };
       });
-      this.customExercisesCache.set(telegramId, custom);
+      this.setFresh(this.customExercisesCache, telegramId, custom);
     }
     return [...SEEDED_EXERCISES, ...custom];
   }
@@ -244,7 +282,7 @@ export class NotionStore implements NiboStore {
   }
 
   async listRoutines(telegramId: number): Promise<Routine[]> {
-    const cached = this.routinesCache.get(telegramId);
+    const cached = this.getFresh(this.routinesCache, telegramId);
     if (cached) return cached;
 
     const pages = await this.notion.queryAllPages(this.dbs.routinesDbId, {
@@ -265,8 +303,7 @@ export class NotionStore implements NiboStore {
       })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-    this.routinesCache.set(telegramId, routines);
-    return routines;
+    return this.setFresh(this.routinesCache, telegramId, routines);
   }
 
   async saveRoutine(routine: Routine): Promise<Routine> {
@@ -309,7 +346,7 @@ export class NotionStore implements NiboStore {
   }
 
   async listSessions(telegramId: number, limit = 50): Promise<WorkoutSession[]> {
-    let sessions = this.sessionsCache.get(telegramId);
+    let sessions = this.getFresh(this.sessionsCache, telegramId);
     if (!sessions) {
       const pages = await this.notion.queryAllPages(this.dbs.workoutsDbId, {
         filter: { property: "Telegram ID", rich_text: { equals: String(telegramId) } },
@@ -331,7 +368,7 @@ export class NotionStore implements NiboStore {
           exercises: safeJsonParse(getText(p["Exercises JSON"]), []),
         };
       });
-      this.sessionsCache.set(telegramId, sessions);
+      this.setFresh(this.sessionsCache, telegramId, sessions);
     }
     return sessions.slice(0, limit);
   }
@@ -369,7 +406,7 @@ export class NotionStore implements NiboStore {
   }
 
   async listFoods(telegramId: number): Promise<FoodItem[]> {
-    let custom = this.customFoodsCache.get(telegramId);
+    let custom = this.getFresh(this.customFoodsCache, telegramId);
     if (!custom) {
       const pages = await this.notion.queryAllPages(this.dbs.foodsDbId, {
         filter: {
@@ -394,7 +431,7 @@ export class NotionStore implements NiboStore {
           isCustom: true,
         };
       });
-      this.customFoodsCache.set(telegramId, custom);
+      this.setFresh(this.customFoodsCache, telegramId, custom);
     }
     return [...custom, ...SEEDED_FOODS];
   }
@@ -429,7 +466,7 @@ export class NotionStore implements NiboStore {
   }
 
   async listSavedMeals(telegramId: number): Promise<SavedMeal[]> {
-    const cached = this.savedMealsCache.get(telegramId);
+    const cached = this.getFresh(this.savedMealsCache, telegramId);
     if (cached) return cached;
 
     const pages = await this.notion.queryAllPages(this.dbs.foodsDbId, {
@@ -454,8 +491,7 @@ export class NotionStore implements NiboStore {
         createdAt: page.created_time || new Date().toISOString(),
       };
     });
-    this.savedMealsCache.set(telegramId, meals);
-    return meals;
+    return this.setFresh(this.savedMealsCache, telegramId, meals);
   }
 
   async createSavedMeal(meal: SavedMeal): Promise<SavedMeal> {
@@ -510,7 +546,7 @@ export class NotionStore implements NiboStore {
   async listNutritionLogs(telegramId: number, date?: string): Promise<NutritionLog[]> {
     if (date) {
       const key = `${telegramId}:${date}`;
-      const cached = this.nutritionCache.get(key);
+      const cached = this.getFresh(this.nutritionCache, key);
       if (cached) return cached;
 
       const pages = await this.notion.queryAllPages(this.dbs.nutritionDbId, {
@@ -523,8 +559,7 @@ export class NotionStore implements NiboStore {
         },
       });
       const logs = pages.map((pg) => this.mapNutritionPage(pg, telegramId));
-      this.nutritionCache.set(key, logs);
-      return logs;
+      return this.setFresh(this.nutritionCache, key, logs);
     }
 
     const pages = await this.notion.queryAllPages(this.dbs.nutritionDbId, {
@@ -597,7 +632,7 @@ export class NotionStore implements NiboStore {
     date: string
   ): Promise<DailyTargetSnapshot | null> {
     const key = `${telegramId}:${date}`;
-    const cached = this.snapshotCache.get(key);
+    const cached = this.getFresh(this.snapshotCache, key);
     if (cached) return cached.data;
 
     const pages = await this.notion.queryAllPages(this.dbs.nutritionDbId, {
@@ -622,7 +657,7 @@ export class NotionStore implements NiboStore {
       fatTargetG: getNum(p["Fat (g)"], 75),
       waterMl: getNum(p["Water (ml)"], 0),
     };
-    this.snapshotCache.set(key, { pageId: page.id, data: snapshot });
+    this.setFresh(this.snapshotCache, key, { pageId: page.id, data: snapshot });
     return snapshot;
   }
 
@@ -630,11 +665,11 @@ export class NotionStore implements NiboStore {
     snapshot: DailyTargetSnapshot
   ): Promise<DailyTargetSnapshot> {
     const key = `${snapshot.telegramId}:${snapshot.loggedDate}`;
-    const cached = this.snapshotCache.get(key);
-    if (!cached) {
+    let existing = this.getFresh(this.snapshotCache, key);
+    if (!existing) {
       await this.getDailySnapshot(snapshot.telegramId, snapshot.loggedDate);
+      existing = this.getFresh(this.snapshotCache, key);
     }
-    const existing = this.snapshotCache.get(key);
 
     const properties: any = {
       "Food Name": { title: toRichTextChunks(`Daily Targets · ${snapshot.loggedDate}`) },
@@ -652,7 +687,7 @@ export class NotionStore implements NiboStore {
     if (existing) {
       await this.notion.updatePage({ page_id: existing.pageId, properties });
       const updated = { ...snapshot, id: existing.pageId };
-      this.snapshotCache.set(key, { pageId: existing.pageId, data: updated });
+      this.setFresh(this.snapshotCache, key, { pageId: existing.pageId, data: updated });
       return updated;
     }
 
@@ -661,12 +696,12 @@ export class NotionStore implements NiboStore {
       properties,
     });
     const saved = { ...snapshot, id: created.id };
-    this.snapshotCache.set(key, { pageId: created.id, data: saved });
+    this.setFresh(this.snapshotCache, key, { pageId: created.id, data: saved });
     return saved;
   }
 
   async listBodyMetrics(telegramId: number, limit = 120): Promise<BodyMetric[]> {
-    let metrics = this.metricsCache.get(telegramId);
+    let metrics = this.getFresh(this.metricsCache, telegramId);
     if (!metrics) {
       const pages = await this.notion.queryAllPages(this.dbs.metricsDbId, {
         filter: { property: "Telegram ID", rich_text: { equals: String(telegramId) } },
@@ -685,7 +720,7 @@ export class NotionStore implements NiboStore {
           createdAt: page.created_time || new Date().toISOString(),
         };
       });
-      this.metricsCache.set(telegramId, metrics);
+      this.setFresh(this.metricsCache, telegramId, metrics);
     }
     return metrics.slice(0, limit);
   }

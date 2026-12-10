@@ -175,6 +175,7 @@ export function App() {
             {activeTab === 'train' && (
               <TrainView
                 isPro={isPro}
+                units={profile.units}
                 activeWorkout={activeWorkout}
                 onChangeActiveWorkout={setActiveWorkout}
                 onWorkoutCompleted={refreshDashboard}

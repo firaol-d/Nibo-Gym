@@ -252,6 +252,10 @@ export const api = {
       '/api/users/profile',
       { method: 'PATCH', body: JSON.stringify(patch) }
     ),
+  syncNotion: () =>
+    request<{ success: boolean; profile: UserProfile; isPro: boolean }>('/api/users/sync', {
+      method: 'POST',
+    }),
 
   // Workouts
   getExercises: (q = '', muscleGroup = 'All') =>
@@ -284,16 +288,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  deleteSession: (id: string) =>
+    request<{ success: boolean }>(`/api/workouts/sessions/${id}`, { method: 'DELETE' }),
 
   // Nutrition
-  getFoods: (q = '') =>
-    request<{ success: boolean; foods: FoodItem[] }>(`/api/nutrition/foods?q=${encodeURIComponent(q)}`),
+  getFoods: (q = '', external = false) =>
+    request<{ success: boolean; foods: FoodItem[] }>(
+      `/api/nutrition/foods?q=${encodeURIComponent(q)}&external=${external ? 'true' : 'false'}`
+    ),
+  lookupBarcode: (code: string) =>
+    request<{ success: boolean; food: FoodItem }>(`/api/nutrition/barcode/${encodeURIComponent(code)}`),
   createFood: (data: Omit<FoodItem, 'id' | 'isCustom'>) =>
     request<{ success: boolean; food: FoodItem }>('/api/nutrition/foods', { method: 'POST', body: JSON.stringify(data) }),
   getRecentFoods: () => request<{ success: boolean; recent: NutritionLog[] }>('/api/nutrition/recent'),
   getSavedMeals: () => request<{ success: boolean; meals: SavedMeal[] }>('/api/nutrition/meals'),
   createSavedMeal: (data: { name: string; items: SavedMealIngredient[] }) =>
     request<{ success: boolean; meal: SavedMeal }>('/api/nutrition/meals', { method: 'POST', body: JSON.stringify(data) }),
+  deleteSavedMeal: (id: string) =>
+    request<{ success: boolean }>(`/api/nutrition/meals/${id}`, { method: 'DELETE' }),
   getDailyNutrition: (date?: string) =>
     request<{ success: boolean } & DailyNutritionResponse>(
       date ? `/api/nutrition/daily?date=${date}` : '/api/nutrition/daily'
