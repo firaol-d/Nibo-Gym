@@ -75,11 +75,6 @@ async function copyPngToClipboard(dataUrl: string): Promise<boolean> {
   return false;
 }
 
-function isMobileDevice(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-}
-
 export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
   open,
   onClose,
@@ -211,26 +206,17 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
       if (usedNative) return;
 
       const copiedImg = await copyPngToClipboard(imageDataUrl);
-      if (!copiedImg) {
-        await handleSave();
-      }
+      await handleSave();
 
-      if (isMobileDevice()) {
-        // Jump straight to Instagram Story Camera on mobile
-        window.location.href = 'instagram://story-camera';
-        setNotice({
-          type: 'ok',
-          text: copiedImg
-            ? 'Image copied & opening Instagram Story Camera — tap Paste or select from gallery!'
-            : 'Snapshot saved & opening Instagram Story Camera — pick it from your gallery!',
-        });
-      } else {
-        openExternalLink('https://www.instagram.com/');
-        setNotice({
-          type: 'ok',
-          text: 'Opened Instagram (Stories direct camera works on mobile devices—upload your saved PNG).',
-        });
-      }
+      // Always open via https:// Universal/App Link through Telegram.WebApp.openLink
+      // (avoids Android WebView net::ERR_UNKNOWN_URL_SCHEME on instagram:// custom schemes)
+      openExternalLink('https://www.instagram.com/');
+      setNotice({
+        type: 'ok',
+        text: copiedImg
+          ? 'Snapshot saved & copied — tap + in Instagram to post to your Story!'
+          : 'Snapshot saved & opening Instagram — tap + Story and pick the image from your gallery!',
+      });
     } catch (err: any) {
       setNotice({ type: 'err', text: err.message });
     } finally {
