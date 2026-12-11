@@ -1,10 +1,10 @@
 # 🏋️ NiboGym · Telegram Mini App, AI-Ready Bot & Notion Fitness Platform
 
 <p align="center">
-  <img src="./frontend/public/nibogym-avatar.jpg" alt="NiboGym Avatar" width="120" style="border-radius: 999px;" />
+  <img src="./frontend/public/nibogym-avatar.jpg" alt="NiboGym Emblem Logo" width="140" style="border-radius: 999px;" />
 </p>
 
-**NiboGym** is an all-in-one **Telegram Mini App (TWA)** and **Telegram Bot (`@nibogymbot`)** powered by **Notion** as its relational cloud database. Designed with a sleek Apple-inspired glass UI (smooth Light/Dark transition ✨), NiboGym tracks progressive-overload workouts, calories, macros, hydration, body metrics, weekly PDF reports, Ethiopian **Verify.et** payments, promo codes, and **Addis Ababa Time (EAT)** automated ad campaigns.
+**NiboGym** is an all-in-one **Telegram Mini App (TWA)** and **Telegram Bot (`@nibogymbot`)** powered by **Notion** as its relational cloud database. Designed with a sleek Apple-inspired glass UI (smooth Light/Dark transition ✨) and a bespoke **NiboGym Crest Logo**, it tracks progressive-overload workouts, calories, macros, hydration, body metrics, curated **1080×1350** social progress snapshots, Duolingo-style workout streak reminders, weekly PDF reports, Ethiopian **Verify.et** payments, promo codes, and **Addis Ababa Time (EAT)** automated ad campaigns.
 
 ---
 
@@ -23,14 +23,20 @@
   - `localStorage` crash recovery so active workouts survive accidental app closes
 
 ### 2. 🔥 Fuel · Calorie, Macro & Hydration Tracker
-- **Live Daily Dashboard**: Animated calorie ring, Protein / Carbs / Fat macro bars, hydration tracker (`+250 ml` / `+500 ml`), and seamless date navigation.
-- **32+ Ethiopian & Gym Staple Foods**: Includes injera, shiro, lentils, tibs, oats, whey protein, chicken breast, eggs, bananas, plus **Recent Foods**, **Quick Add**, **Copy Yesterday**, custom foods, and multi-ingredient **Saved Meals**.
+- **Live Daily Dashboard**: Animated calorie ring, Protein / Carbs / Fat macro bars, hydration tracker (`-250 ml` reverse, **1-tap `Undo`**, `+250 ml`, `+500 ml`, safely floored at `0 ml`), and seamless date navigation.
+- **32+ Ethiopian & Gym Staple Foods**: Includes injera, shiro, lentils, tibs, oats, whey protein, chicken breast, eggs, bananas, plus **Recent Foods**, **Quick Add** (tap-outside-to-dismiss), **Copy Yesterday**, backspace-friendly decimal servings (`inputMode="decimal"`), custom foods, and multi-ingredient **Saved Meals**.
 - **Global Search & Barcodes**: Live **Open Food Facts** integration + barcode `#` lookup 🔍.
 
-### 3. 📈 Progress · Analytics & Adaptive TDEE Coach
+### 3. 📈 Progress · Analytics, Adaptive Coach & Social Share Snapshots
 - **Body Metrics & Trend Smoothing**: Daily weigh-ins with a **7-day rolling average** SVG trend chart, body fat %, and waist circumference.
 - **Strength & Muscle Volume**: Exercise 1RM curves, 7-day working sets per muscle group, consistency streak counter 🔥, and instant **Metric (`kg/cm`) ↔ Imperial (`lbs`)** switching.
 - **Mifflin-St Jeor + Adaptive Calorie Calibration**: Automatically calculates BMR, TDEE, and goal macros (*Cut*, *Maintain*, *Lean Bulk*) and adapts weekly targets based on your real weight trend.
+- **Curated Social Media Snapshot (`1080 × 1350` PNG) 📸**:
+  - Select between **Onyx** (dark studio) and **Frost** (light glass) cards showcasing your streak, workouts lifted, calorie ring, macro bars, and daily goals achieved.
+  - **3 Clean Actions**:
+    1. **Share to my socials** — Triggers your phone's native OS Share Sheet (or opens `/api/snapshot/:id/view` in your device browser so Telegram WebView users get the full phone app menu with Instagram, WhatsApp, Snapchat, Telegram & more).
+    2. **Save** — Real PNG download via `Telegram.WebApp.downloadFile` / temporary `/api/snapshot/:id` hosting + Telegram chat delivery.
+    3. **Copy Link** — Copies your shareable snapshot link cleanly.
 
 ### 4. 🤖 Telegram Bot (`@nibogymbot`) & PDF Weekly Reports
 - **Phone Verification Onboarding**: Upon `/start`, new users share their Telegram contact phone number once and immediately receive the persistent **🏋️ Open NiboGym** Mini App launcher.
@@ -44,6 +50,7 @@
     1. A structured Telegram weekly digest (workouts, muscle volume, **full food-by-food meal intake**)
     2. A styled **Century Gothic PDF Weekly Report** (`pdfkit`) featuring itemized meal tables (Breakfast / Lunch / Dinner / Snack + daily totals), emojis, and separator cards 📄
 - **Daily Check-In Scheduler**: Opt-in **20:00** evening nutrition check-in reminders via `node-cron`.
+- **🦉 Duolingo-Style Missed Workout Reminders**: Checked every 15 minutes during evening **Addis Ababa Time (`18:00–23:59 EAT`)**. When an athlete skips a workout day (skipping day-1 signups and anyone who already trained today or yesterday), Nibo sends playful escalating nudges (`1 day`, `2 days`, `3+ days` missed) with a direct **🏋️ Save My Streak · Open NiboGym** button and 1-per-day Notion deduplication (`lastMissedReminderDate`).
 
 ---
 
@@ -88,7 +95,7 @@ Accessible exclusively to Telegram IDs listed in `TELEGRAM_ADMIN_CHAT_IDS`:
   - Paste a **Google Drive share link** (`Anyone with the link → Viewer`) in **Image URL** — NiboGym auto-resolves & pre-fetches the image buffer so Telegram photo broadcasts & Mini App banners load reliably.
   - Store sponsor **Contract Agreement** Google Drive links right on each campaign row.
 - **Placements**: `WebApp Banner + Telegram Broadcast`, `WebApp Banner Only`, or `Telegram Broadcast Only`.
-- **Premium Ad-Free Guarantee**: Both WebApp banners (`GET /api/ads/active`) and Telegram broadcasts **automatically skip** `Premium` members (`350 ETB/mo`) and `Admins`.
+- **Premium Ad-Free Guarantee**: Both WebApp banners (`GET /api/ads/active`) and Telegram broadcasts **automatically skip** `Premium` members (`350 ETB/mo`). Free Trial, Pro, and non-Premium Admin accounts receive broadcasts normally.
 
 ---
 
@@ -125,30 +132,34 @@ Provisioned automatically via `npm run setup:notion` (or upgraded in-place via `
 │       │   ├── ads/                  # EAT multi-slot ad engine, Google Drive resolver & active banner API
 │       │   ├── auth/                 # Telegram HMAC-SHA256 auth + 3-day trial lockout middleware
 │       │   ├── bot/                  # GrammY bot (/start phone capture, /eat, /export PDF, Stars, Admin callbacks)
-│       │   ├── cron/scheduler.ts     # Daily 20:00 reminders & 1-minute EAT ad slot dispatcher
-│       │   ├── metrics/              # Rolling bodyweight averages, 1RM curves & weekly export aggregator
+│       │   ├── cron/scheduler.ts     # Evening reminders, EAT ad slot dispatcher & Duolingo nudges
+│       │   ├── metrics/              # Rolling bodyweight averages, 1RM, export aggregator & snapshotStore
 │       │   ├── notion/               # Rate-limited (3 req/s) Notion SDK v5 client with retries
 │       │   ├── nutrition/            # Logs, Saved Meals, Open Food Facts & /eat parser
 │       │   ├── payments/             # Verify.et gateway, Telegram Stars, Promo engine & manual receipts
 │       │   ├── reports/              # PDFKit weekly workout + Century Gothic meal-intake PDF generator
 │       │   ├── users/                # Onboarding, access state engine & Mifflin-St Jeor TDEE calculator
-│       │   └── workouts/             # Splits, active sessions, progressive overload & PR detection
+│       │   └── workouts/             # Splits, active sessions, PRs & Duolingo reminderService.ts
 │       ├── services/datastore/       # NotionStore (TTL cache) & JsonStore test/dev fallback
-│       ├── app.ts                    # Express 5 app, routes, lockout guards & SPA serving
+│       ├── app.ts                    # Express 5 app, routes, public /api/snapshot/:id & SPA serving
 │       └── server.ts                 # HTTP server, webhook/polling & scheduler entrypoint
 ├── frontend/
-│   ├── public/nibogym-avatar.jpg     # NiboGym branding avatar & favicon
+│   ├── public/nibogym-avatar.jpg     # Custom NiboGym Crest & N-Barbell Logo + favicon
 │   └── src/
 │       ├── components/
 │       │   ├── AdminView.tsx         # Admin Control Center (Stats, Promo Manager, EAT Ad Scheduler)
 │       │   ├── Header.tsx            # PRO / PREMIUM / TRIAL / LOCKED badges & smooth theme toggle
 │       │   ├── Navigation.tsx        # Bottom glass pill bar (+ Admin tab for admins)
 │       │   ├── ProUpgradeModal.tsx   # Pro (295 ETB) vs Premium (350 ETB) + Verify.et + Promos + Stars
-│       │   ├── TodayView.tsx         # Overview rings, water & quick weight logging
+│       │   ├── ShareSnapshotModal.tsx# 1080×1350 Onyx/Frost card + Share to Socials, Save & Copy Link
+│       │   ├── TodayView.tsx         # Overview rings, water reverse/undo, Share Card & quick weight
 │       │   ├── TrainView.tsx         # Selected-first routine editor, live session & Plate Calculator
-│       │   ├── FuelView.tsx          # Macro dashboard, saved meals & Open Food Facts search
-│       │   └── ProgressView.tsx      # Weight/1RM SVG charts, TDEE settings & Notion sync
-│       └── lib/api.ts                # Typed Telegram Mini App API client
+│       │   ├── FuelView.tsx          # Macro dashboard, decimal servings, saved meals & Open Food Facts
+│       │   └── ProgressView.tsx      # Weight/1RM SVG charts, Share Snapshot, TDEE settings & Notion sync
+│       └── lib/
+│           ├── api.ts                # Typed Telegram Mini App API client
+│           ├── shareCard.ts          # 1080×1350 Canvas snapshot card renderer (Onyx & Frost)
+│           └── telegram.ts           # WebApp SDK auth, haptics, invoices, downloadFile & openLink
 ├── .env.example                      # Complete environment variable template
 ├── render.yaml                       # Render single-service production deployment blueprint
 └── package.json                      # Root workspace commands
@@ -192,6 +203,6 @@ npm run dev:frontend
 ```
 
 ### 6. Production Deployment on Render (`render.yaml`)
-1. Connect your GitHub repository to **Render** as a Web Service (using the included [render.yaml](file:///c:/Users/firaol.l/Videos/Nibo%20Gym/render.yaml)).
+1. Connect your GitHub repository to **Render** as a Web Service (using the included [render.yaml](./render.yaml)).
 2. Set `DATA_STORE_PROVIDER=notion`, `ALLOW_LOCAL_DEV_AUTH=false`, `WEBAPP_URL=https://<your-app>.onrender.com`, all 10 `NOTION_*_DB_ID` keys, and `VERIFY_ET_API_KEY`.
 3. Every `git push` builds both frontend & backend (`npm run build`), serves the Mini App from Express, activates the Telegram webhook (`/api/bot/webhook`), and starts the EAT Ad & Check-In schedulers automatically! 🚀
