@@ -118,6 +118,7 @@ export function createMetricsRouter(metricsService: MetricsService, getBotFn?: (
         success: true,
         id,
         downloadUrl: `${baseOrigin}/api/snapshot/${id}`,
+        sharePageUrl: `${baseOrigin}/api/snapshot/${id}/view`,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });

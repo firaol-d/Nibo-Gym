@@ -89,13 +89,50 @@ export function createApp(options: AppOptions = {}) {
     if (!item) {
       return res.status(404).send("Snapshot expired or not found");
     }
+    const inline = req.query.inline === "1";
     res.setHeader("Content-Type", item.mime);
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="nibogym-snapshot.${item.ext}"`
+      `${inline ? "inline" : "attachment"}; filename="nibogym-snapshot.${item.ext}"`
     );
     res.setHeader("Cache-Control", "no-store");
     res.send(item.buf);
+  });
+
+  app.get("/api/snapshot/:id/view", (req, res) => {
+    const id = String(req.params.id || "").replace(/[^a-f0-9]/gi, "");
+    const item = getTempSnapshot(id);
+    if (!item) {
+      return res.status(404).send("Snapshot expired or not found");
+    }
+    const origin =
+      env.WEBAPP_URL?.startsWith("http")
+        ? env.WEBAPP_URL.replace(/\/+$/, "")
+        : `${req.protocol}://${req.get("host")}`;
+    const imgUrl = `${origin}/api/snapshot/${id}?inline=1`;
+    const stickerUrl = `${origin}/api/snapshot/${id}`;
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NiboGym Daily Progress Snapshot</title>
+  <meta property="og:title" content="My NiboGym Daily Progress Snapshot" />
+  <meta property="og:description" content="Daily workout streak, calories, and macros tracked with NiboGym (@nibogymbot)." />
+  <meta property="og:image" content="${imgUrl}" />
+  <meta property="snapchat:sticker" content="${stickerUrl}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="${imgUrl}" />
+</head>
+<body style="margin:0;min-height:100vh;background:#070b14;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;gap:16px;">
+  <img src="${imgUrl}" alt="NiboGym Snapshot" style="max-width:420px;width:100%;border-radius:20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);" />
+  <div style="display:flex;gap:12px;">
+    <a href="${stickerUrl}" download="nibogym-snapshot.png" style="background:#0071e3;color:#fff;text-decoration:none;padding:12px 20px;border-radius:999px;font-weight:700;font-size:14px;">Save Image</a>
+    <a href="https://t.me/nibogymbot" style="background:rgba(255,255,255,0.12);color:#fff;text-decoration:none;padding:12px 20px;border-radius:999px;font-weight:700;font-size:14px;">Open NiboGym</a>
+  </div>
+</body>
+</html>`);
   });
 
   app.use("/api/users", createUserRouter(userService));

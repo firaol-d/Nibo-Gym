@@ -177,12 +177,23 @@ describe("Duolingo Missed Workout Reminders & Social Snapshot Share", () => {
       body: JSON.stringify({ imageDataUrl: pngDataUrl }),
     });
     expect(hostRes.status).toBe(200);
-    const hostBody = (await hostRes.json()) as { id: string; downloadUrl: string };
+    const hostBody = (await hostRes.json()) as {
+      id: string;
+      downloadUrl: string;
+      sharePageUrl: string;
+    };
     expect(hostBody.id).toBeTruthy();
+    expect(hostBody.sharePageUrl).toContain(`/api/snapshot/${hostBody.id}/view`);
 
     const dlRes = await fetch(`${baseUrl}/api/snapshot/${hostBody.id}`);
     expect(dlRes.status).toBe(200);
     expect(dlRes.headers.get("content-type")).toBe("image/png");
     expect(dlRes.headers.get("content-disposition")).toContain("nibogym-snapshot.png");
+
+    const viewRes = await fetch(`${baseUrl}/api/snapshot/${hostBody.id}/view`);
+    expect(viewRes.status).toBe(200);
+    const viewHtml = await viewRes.text();
+    expect(viewHtml).toContain("snapchat:sticker");
+    expect(viewHtml).toContain("og:image");
   });
 });

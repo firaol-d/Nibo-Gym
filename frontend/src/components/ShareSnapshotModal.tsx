@@ -57,6 +57,29 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
+async function copyPngToClipboard(dataUrl: string): Promise<boolean> {
+  try {
+    if (
+      typeof ClipboardItem !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.write === 'function'
+    ) {
+      const res = await fetch(dataUrl);
+      const blob = await res.blob();
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return true;
+    }
+  } catch {
+    // WebView may disallow image clipboard writes
+  }
+  return false;
+}
+
+function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
 export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
   open,
   onClose,
@@ -64,7 +87,10 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
 }) => {
   const [cardTheme, setCardTheme] = useState<ShareCardTheme>('midnight');
   const [imageDataUrl, setImageDataUrl] = useState<string>('');
-  const [hostedUrl, setHostedUrl] = useState<string | null>(null);
+  const [hostedUrls, setHostedUrls] = useState<{
+    downloadUrl: string;
+    sharePageUrl: string;
+  } | null>(null);
   const [rendering, setRendering] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -73,7 +99,7 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
   useEffect(() => {
     if (!open) return;
     setRendering(true);
-    setHostedUrl(null);
+    setHostedUrls(null);
     setNotice(null);
     renderShareSnapshotDataUrl(data, cardTheme)
       .then((url) => setImageDataUrl(url))
@@ -95,14 +121,15 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
 
   const fileName = `nibogym-snapshot-${new Date().toISOString().slice(0, 10)}.png`;
 
-  const ensureHostedUrl = async (): Promise<string> => {
-    if (hostedUrl) return hostedUrl;
+  const ensureHostedUrls = async () => {
+    if (hostedUrls) return hostedUrls;
     const res = await api.hostSnapshot(imageDataUrl);
-    setHostedUrl(res.downloadUrl);
-    return res.downloadUrl;
+    const urls = { downloadUrl: res.downloadUrl, sharePageUrl: res.sharePageUrl };
+    setHostedUrls(urls);
+    return urls;
   };
 
-  const triggerBrowserBlobDownload = async (): Promise<boolean> => {
+  const triggerBrowserBlobDownload = async () => {
     const res = await fetch(imageDataUrl);
     const blob = await res.blob();
     const blobUrl = URL.createObjectURL(blob);
@@ -113,7 +140,6 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
-    return true;
   };
 
   const tryNativeFileShare = async (): Promise<boolean> => {
@@ -133,80 +159,121 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
     return false;
   };
 
-  const handleSave = async () => {
-    if (!imageDataUrl) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!imageDataUrl) return false;
     setBusyAction('save');
     setNotice(null);
     triggerHaptic('medium');
     try {
       if (isTelegramMiniApp()) {
-        const url = await ensureHostedUrl();
-        const tgSaved = await downloadTelegramFile(url, fileName);
+        const urls = await ensureHostedUrls();
+        const tgSaved = await downloadTelegramFile(urls.downloadUrl, fileName);
         if (tgSaved === true) {
           triggerHaptic('success');
           setNotice({ type: 'ok', text: 'Saved to your device Downloads!' });
-          return;
+          return true;
         }
         if (tgSaved === false) {
           setNotice({ type: 'err', text: 'Download was cancelled.' });
-          return;
+          return false;
         }
 
-        // Fallback on Telegram versions where downloadFile API isn't supported yet:
-        // Open real HTTPS download link in external browser AND send image to chat so user can Save to Gallery
-        openExternalLink(url);
+        openExternalLink(urls.downloadUrl);
         await api.shareSnapshotToTelegram({ imageDataUrl, caption: shareText }).catch(() => {});
         triggerHaptic('success');
         setNotice({
           type: 'ok',
-          text: 'Opened image download in browser & sent a copy to your Telegram chat!',
+          text: 'Opened download in browser & sent a copy to your Telegram chat!',
         });
-        return;
+        return true;
       }
 
       await triggerBrowserBlobDownload();
       triggerHaptic('success');
       setNotice({ type: 'ok', text: `Downloaded ${fileName} to your Downloads folder.` });
+      return true;
     } catch (err: any) {
       triggerHaptic('error');
       setNotice({ type: 'err', text: err.message || 'Could not save snapshot.' });
+      return false;
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleShareViaSystemOrFallback = async (
-    platform: 'instagram' | 'snapchat' | 'whatsapp'
-  ) => {
+  const handleInstagram = async () => {
     if (!imageDataUrl) return;
-    setBusyAction(platform);
+    setBusyAction('instagram');
     setNotice(null);
     triggerHaptic('medium');
     try {
       const usedNative = await tryNativeFileShare();
       if (usedNative) return;
 
-      if (platform === 'whatsapp') {
-        const url = await ensureHostedUrl().catch(() => '');
-        const waText = url ? `${shareText}\n\n🖼️ Snapshot: ${url}` : shareText;
-        openExternalLink(`https://wa.me/?text=${encodeURIComponent(waText)}`);
-        setNotice({ type: 'ok', text: 'Opened WhatsApp share with your snapshot link!' });
-        return;
+      const copiedImg = await copyPngToClipboard(imageDataUrl);
+      if (!copiedImg) {
+        await handleSave();
       }
 
-      // Instagram & Snapchat don't have web URL text-share intents, so save/host the image first
-      await handleSave();
-      const targetUrl =
-        platform === 'instagram'
-          ? 'https://www.instagram.com/'
-          : 'https://www.snapchat.com/';
-      openExternalLink(targetUrl);
+      if (isMobileDevice()) {
+        // Jump straight to Instagram Story Camera on mobile
+        window.location.href = 'instagram://story-camera';
+        setNotice({
+          type: 'ok',
+          text: copiedImg
+            ? 'Image copied & opening Instagram Story Camera — tap Paste or select from gallery!'
+            : 'Snapshot saved & opening Instagram Story Camera — pick it from your gallery!',
+        });
+      } else {
+        openExternalLink('https://www.instagram.com/');
+        setNotice({
+          type: 'ok',
+          text: 'Opened Instagram (Stories direct camera works on mobile devices—upload your saved PNG).',
+        });
+      }
+    } catch (err: any) {
+      setNotice({ type: 'err', text: err.message });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSnapchat = async () => {
+    if (!imageDataUrl) return;
+    setBusyAction('snapchat');
+    setNotice(null);
+    triggerHaptic('medium');
+    try {
+      const usedNative = await tryNativeFileShare();
+      if (usedNative) return;
+
+      const urls = await ensureHostedUrls();
+      const snapShareUrl = `https://www.snapchat.com/share?link=${encodeURIComponent(urls.sharePageUrl)}`;
+      openExternalLink(snapShareUrl);
       setNotice({
         type: 'ok',
-        text: `Snapshot ready — select it from your gallery/Downloads to post on ${
-          platform === 'instagram' ? 'Instagram' : 'Snapchat'
-        }!`,
+        text: 'Redirected to Snapchat Share with your snapshot sticker & link!',
       });
+    } catch (err: any) {
+      setNotice({ type: 'err', text: err.message });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleWhatsApp = async () => {
+    if (!imageDataUrl) return;
+    setBusyAction('whatsapp');
+    setNotice(null);
+    triggerHaptic('medium');
+    try {
+      const usedNative = await tryNativeFileShare();
+      if (usedNative) return;
+
+      const urls = await ensureHostedUrls().catch(() => null);
+      const waText = urls ? `${shareText}\n\n🖼️ ${urls.sharePageUrl}` : shareText;
+      openExternalLink(`https://wa.me/?text=${encodeURIComponent(waText)}`);
+      setNotice({ type: 'ok', text: 'Opened WhatsApp share with your snapshot card!' });
     } catch (err: any) {
       setNotice({ type: 'err', text: err.message });
     } finally {
@@ -240,12 +307,13 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
     setBusyAction('copy');
     setNotice(null);
     try {
-      const url = await ensureHostedUrl().catch(() => 'https://t.me/nibogymbot');
-      const ok = await copyTextSafe(url);
+      const urls = await ensureHostedUrls().catch(() => null);
+      const link = urls?.sharePageUrl || 'https://t.me/nibogymbot';
+      const ok = await copyTextSafe(link);
       if (ok) {
         setCopied(true);
         triggerHaptic('success');
-        setNotice({ type: 'ok', text: 'Snapshot image link copied!' });
+        setNotice({ type: 'ok', text: 'Snapshot share link copied!' });
         setTimeout(() => setCopied(false), 2000);
       } else {
         setNotice({ type: 'err', text: 'Clipboard blocked. Use Telegram or Save instead.' });
@@ -339,20 +407,28 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
           <button
             type="button"
             disabled={!imageDataUrl || Boolean(busyAction)}
-            onClick={() => handleShareViaSystemOrFallback('instagram')}
+            onClick={handleInstagram}
             className="rounded-2xl py-2.5 px-1 bg-gradient-to-br from-fuchsia-500 via-rose-500 to-amber-500 text-white flex flex-col items-center justify-center space-y-1 apple-press shadow-xs disabled:opacity-60"
           >
-            <Instagram className="w-4 h-4" />
+            {busyAction === 'instagram' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Instagram className="w-4 h-4" />
+            )}
             <span>Instagram</span>
           </button>
 
           <button
             type="button"
             disabled={!imageDataUrl || Boolean(busyAction)}
-            onClick={() => handleShareViaSystemOrFallback('whatsapp')}
+            onClick={handleWhatsApp}
             className="rounded-2xl py-2.5 px-1 bg-[#25D366] text-white flex flex-col items-center justify-center space-y-1 apple-press shadow-xs disabled:opacity-60"
           >
-            <MessageCircle className="w-4 h-4" />
+            {busyAction === 'whatsapp' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <MessageCircle className="w-4 h-4" />
+            )}
             <span>WhatsApp</span>
           </button>
 
@@ -373,10 +449,14 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
           <button
             type="button"
             disabled={!imageDataUrl || Boolean(busyAction)}
-            onClick={() => handleShareViaSystemOrFallback('snapchat')}
+            onClick={handleSnapchat}
             className="rounded-2xl py-2.5 px-1 bg-[#FFFC00] text-black flex flex-col items-center justify-center space-y-1 apple-press shadow-xs disabled:opacity-60"
           >
-            <Camera className="w-4 h-4" />
+            {busyAction === 'snapchat' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Camera className="w-4 h-4" />
+            )}
             <span>Snapchat</span>
           </button>
         </div>
