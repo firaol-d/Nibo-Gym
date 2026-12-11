@@ -55,6 +55,7 @@ export interface RoutineExercise {
   muscleGroup: string;
   targetSets: number;
   targetReps: string;
+  targetWeightKg?: number;
   restSeconds: number;
 }
 

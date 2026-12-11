@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Award,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Dumbbell,
   History,
@@ -114,6 +117,9 @@ export const TrainView: React.FC<TrainViewProps> = ({
 
   // Routine Create / Edit Modal
   const [showRoutineModal, setShowRoutineModal] = useState(false);
+  const [routineModalView, setRoutineModalView] = useState<'selected' | 'picker'>('selected');
+  const [routinePickerSearch, setRoutinePickerSearch] = useState('');
+  const [routinePickerMuscle, setRoutinePickerMuscle] = useState('All');
   const [editingRoutineId, setEditingRoutineId] = useState<string | undefined>(undefined);
   const [routineName, setRoutineName] = useState('');
   const [routineDesc, setRoutineDesc] = useState('');
@@ -194,18 +200,35 @@ export const TrainView: React.FC<TrainViewProps> = ({
   }, [exercises, muscleFilter, searchQ]);
 
   const openRoutineModal = (routine?: Routine) => {
+    setRoutinePickerSearch('');
+    setRoutinePickerMuscle('All');
     if (routine) {
       setEditingRoutineId(routine.id);
       setRoutineName(routine.name);
       setRoutineDesc(routine.description);
       setRoutineExercises(routine.exercises.map((e) => ({ ...e })));
+      setRoutineModalView('selected');
     } else {
       setEditingRoutineId(undefined);
       setRoutineName('');
       setRoutineDesc('');
       setRoutineExercises([]);
+      setRoutineModalView('picker');
     }
     setShowRoutineModal(true);
+  };
+
+  const moveRoutineExercise = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= routineExercises.length) return;
+    triggerHaptic('light');
+    setRoutineExercises((prev) => {
+      const next = [...prev];
+      const item = next[idx]!;
+      next[idx] = next[target]!;
+      next[target] = item;
+      return next;
+    });
   };
 
   const startFromRoutine = (routine?: Routine) => {
@@ -214,13 +237,20 @@ export const TrainView: React.FC<TrainViewProps> = ({
     const mappedExercises: SessionExercise[] = routine
       ? routine.exercises.map((re) => {
           const prev = prevStats[re.exerciseId];
+          const parsedTargetRep = parseInt(re.targetReps, 10);
           const sets = Array.from({ length: re.targetSets }).map((_, idx) => {
             const prevSet = prev?.lastSets[idx] ?? prev?.lastSets[0];
+            const initialWeight =
+              re.targetWeightKg !== undefined && re.targetWeightKg > 0
+                ? re.targetWeightKg
+                : prevSet?.weightKg ?? 20;
+            const initialReps =
+              prevSet?.reps ?? (Number.isFinite(parsedTargetRep) && parsedTargetRep > 0 ? parsedTargetRep : 10);
             return {
               setNumber: idx + 1,
               type: 'working' as SetType,
-              weightKg: prevSet?.weightKg ?? 20,
-              reps: prevSet?.reps ?? 10,
+              weightKg: initialWeight,
+              reps: initialReps,
               completed: false,
             };
           });
@@ -914,7 +944,8 @@ export const TrainView: React.FC<TrainViewProps> = ({
                       key={`${ex.exerciseId}-${i}`}
                       className="px-2.5 py-1 rounded-full apple-inset text-[11px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7]"
                     >
-                      {ex.exerciseName} ({ex.targetSets}×{ex.targetReps})
+                      {ex.exerciseName} ({ex.targetSets}×{ex.targetReps}
+                      {ex.targetWeightKg ? ` @ ${formatWeight(ex.targetWeightKg, units)}` : ''})
                     </span>
                   ))}
                 </div>
@@ -1097,135 +1128,355 @@ export const TrainView: React.FC<TrainViewProps> = ({
       )}
 
       {showRoutineModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
-          <form onSubmit={handleSaveRoutine} className="w-full max-w-md apple-glass-card rounded-3xl p-5 max-h-[88vh] flex flex-col space-y-3">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-2.5">
+          <form
+            onSubmit={handleSaveRoutine}
+            className="w-full max-w-md apple-glass-card rounded-3xl p-4 sm:p-5 h-[88vh] flex flex-col space-y-3"
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between shrink-0">
               <div className="flex items-center space-x-2">
                 <Dumbbell className="w-4 h-4 text-[#0071e3]" />
-                <h3 className="text-sm font-bold">{editingRoutineId ? 'Edit Routine Split' : 'Create Routine Split'}</h3>
+                <h3 className="text-sm font-bold">
+                  {editingRoutineId ? 'Edit Routine Split' : 'Create Routine Split'}
+                </h3>
               </div>
-              <button type="button" onClick={() => setShowRoutineModal(false)}>
+              <button
+                type="button"
+                onClick={() => setShowRoutineModal(false)}
+                className="w-7 h-7 rounded-full apple-inset flex items-center justify-center"
+              >
                 <X className="w-4 h-4 text-[#86868b]" />
               </button>
             </div>
-            <input
-              type="text"
-              required
-              value={routineName}
-              onChange={(e) => setRoutineName(e.target.value)}
-              placeholder="Routine Name (e.g. Upper Body Power)"
-              className="w-full apple-inset rounded-xl px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              value={routineDesc}
-              onChange={(e) => setRoutineDesc(e.target.value)}
-              placeholder="Short description (optional)"
-              className="w-full apple-inset rounded-xl px-3 py-2 text-xs"
-            />
 
-            {/* Selected Exercises with Set / Rep / Rest Customization */}
-            {routineExercises.length > 0 && (
-              <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                {routineExercises.map((re, idx) => (
-                  <div key={`${re.exerciseId}-${idx}`} className="apple-inset rounded-xl p-2 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-semibold">
-                      <span className="truncate">{re.exerciseName}</span>
+            {/* Mode Switcher: Selected Exercises (Main Focus) vs Add More Movements */}
+            <div className="apple-segmented flex items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  setRoutineModalView('selected');
+                }}
+                className={`flex-1 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                  routineModalView === 'selected'
+                    ? 'bg-white dark:bg-[#323236] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-xs'
+                    : 'text-[#6e6e73] dark:text-[#a1a1a6]'
+                }`}
+              >
+                Selected ({routineExercises.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  setRoutineModalView('picker');
+                }}
+                className={`flex-1 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                  routineModalView === 'picker'
+                    ? 'bg-white dark:bg-[#323236] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-xs'
+                    : 'text-[#6e6e73] dark:text-[#a1a1a6]'
+                }`}
+              >
+                + Add Movements
+              </button>
+            </div>
+
+            {routineModalView === 'selected' ? (
+              <>
+                <div className="space-y-2 shrink-0">
+                  <input
+                    type="text"
+                    required
+                    value={routineName}
+                    onChange={(e) => setRoutineName(e.target.value)}
+                    placeholder="Routine Name (e.g. Leg Day)"
+                    className="w-full apple-inset rounded-xl px-3 py-2 text-xs font-semibold"
+                  />
+                  <input
+                    type="text"
+                    value={routineDesc}
+                    onChange={(e) => setRoutineDesc(e.target.value)}
+                    placeholder="Short description (optional)"
+                    className="w-full apple-inset rounded-xl px-3 py-2 text-xs"
+                  />
+                </div>
+
+                {/* Full-Height Scrollable Selected Exercises Editor */}
+                <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+                  {routineExercises.length === 0 ? (
+                    <div className="apple-inset rounded-2xl p-6 text-center space-y-3">
+                      <p className="text-xs text-[#6e6e73]">
+                        No movements added yet. Add movements to configure sets, reps & target {unitLabel}.
+                      </p>
                       <button
                         type="button"
-                        onClick={() => setRoutineExercises((prev) => prev.filter((_, i) => i !== idx))}
-                        className="text-rose-500 p-0.5"
+                        onClick={() => setRoutineModalView('picker')}
+                        className="px-4 py-2 rounded-xl apple-button-primary text-xs font-bold inline-flex items-center space-x-1"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Choose Movements</span>
                       </button>
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                      <div className="flex items-center space-x-1 bg-white dark:bg-[#1c1c1e] rounded-lg px-2 py-1">
-                        <span className="text-[#86868b]">Sets:</span>
-                        <input
-                          type="number"
-                          min="1"
-                          max="15"
-                          value={re.targetSets}
-                          onChange={(e) =>
-                            updateRoutineExercise(idx, { targetSets: Math.max(1, parseInt(e.target.value, 10) || 1) })
-                          }
-                          className="w-8 bg-transparent font-bold text-center focus:outline-none"
-                        />
-                      </div>
-                      <div className="flex items-center space-x-1 bg-white dark:bg-[#1c1c1e] rounded-lg px-2 py-1">
-                        <span className="text-[#86868b]">Reps:</span>
-                        <input
-                          type="text"
-                          value={re.targetReps}
-                          onChange={(e) => updateRoutineExercise(idx, { targetReps: e.target.value })}
-                          className="w-10 bg-transparent font-bold text-center focus:outline-none"
-                        />
-                      </div>
-                      <div className="flex items-center space-x-1 bg-white dark:bg-[#1c1c1e] rounded-lg px-2 py-1">
-                        <span className="text-[#86868b]">Rest:</span>
-                        <input
-                          type="number"
-                          step="15"
-                          min="15"
-                          max="600"
-                          value={re.restSeconds}
-                          onChange={(e) =>
-                            updateRoutineExercise(idx, { restSeconds: Math.max(15, parseInt(e.target.value, 10) || 60) })
-                          }
-                          className="w-10 bg-transparent font-bold text-center focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ) : (
+                    routineExercises.map((re, idx) => {
+                      const displayWeight =
+                        re.targetWeightKg !== undefined && re.targetWeightKg > 0
+                          ? toDisplayWeight(re.targetWeightKg, units)
+                          : '';
+                      return (
+                        <div key={`${re.exerciseId}-${idx}`} className="apple-inset rounded-2xl p-3 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                                {idx + 1}. {re.exerciseName}
+                              </div>
+                              <div className="text-[10px] text-[#6e6e73]">{re.muscleGroup}</div>
+                            </div>
+                            <div className="flex items-center space-x-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveRoutineExercise(idx, -1)}
+                                className="w-6 h-6 rounded-lg bg-white dark:bg-[#1c1c1e] flex items-center justify-center text-[#6e6e73] disabled:opacity-30"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === routineExercises.length - 1}
+                                onClick={() => moveRoutineExercise(idx, 1)}
+                                className="w-6 h-6 rounded-lg bg-white dark:bg-[#1c1c1e] flex items-center justify-center text-[#6e6e73] disabled:opacity-30"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRoutineExercises((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="w-6 h-6 rounded-lg bg-rose-500/10 text-rose-500 flex items-center justify-center"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
 
-            <div className="text-[11px] font-semibold text-[#6e6e73]">
-              Tap movements to add/remove ({routineExercises.length} selected):
-            </div>
-            <div className="flex-1 overflow-y-auto space-y-1.5">
-              {exercises.map((ex) => {
-                const selected = routineExercises.some((re) => re.exerciseId === ex.id);
-                return (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    onClick={() => {
-                      if (selected) {
-                        setRoutineExercises((prev) => prev.filter((re) => re.exerciseId !== ex.id));
-                      } else {
-                        setRoutineExercises((prev) => [
-                          ...prev,
-                          {
-                            exerciseId: ex.id,
-                            exerciseName: ex.name,
-                            muscleGroup: ex.muscleGroup,
-                            targetSets: 3,
-                            targetReps: '8-12',
-                            restSeconds: 90,
-                          },
-                        ]);
+                          {/* 2x2 Spacious Grid: Sets, Reps, Weight (kg/lbs), Rest (s) */}
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 flex items-center justify-between">
+                              <span className="text-[10px] font-semibold text-[#6e6e73]">Sets</span>
+                              <div className="flex items-center space-x-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoutineExercise(idx, { targetSets: Math.max(1, re.targetSets - 1) })
+                                  }
+                                  className="w-5 h-5 rounded-md apple-inset flex items-center justify-center"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="20"
+                                  value={re.targetSets}
+                                  onChange={(e) =>
+                                    updateRoutineExercise(idx, {
+                                      targetSets: Math.max(1, parseInt(e.target.value, 10) || 1),
+                                    })
+                                  }
+                                  className="w-7 bg-transparent text-xs font-bold text-center focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoutineExercise(idx, { targetSets: Math.min(20, re.targetSets + 1) })
+                                  }
+                                  className="w-5 h-5 rounded-md apple-inset flex items-center justify-center"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 flex items-center justify-between">
+                              <span className="text-[10px] font-semibold text-[#6e6e73]">Reps</span>
+                              <input
+                                type="text"
+                                value={re.targetReps}
+                                onChange={(e) => updateRoutineExercise(idx, { targetReps: e.target.value })}
+                                placeholder="8-12"
+                                className="w-16 bg-transparent text-xs font-bold text-right focus:outline-none"
+                              />
+                            </div>
+
+                            <div className="bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 flex items-center justify-between">
+                              <span className="text-[10px] font-semibold text-[#6e6e73]">
+                                Target {unitLabel}
+                              </span>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                value={displayWeight}
+                                placeholder="Auto"
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  if (!raw) {
+                                    updateRoutineExercise(idx, { targetWeightKg: undefined });
+                                  } else {
+                                    updateRoutineExercise(idx, {
+                                      targetWeightKg: fromDisplayWeight(parseFloat(raw) || 0, units),
+                                    });
+                                  }
+                                }}
+                                className="w-16 bg-transparent text-xs font-bold text-right focus:outline-none"
+                              />
+                            </div>
+
+                            <div className="bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 flex items-center justify-between">
+                              <span className="text-[10px] font-semibold text-[#6e6e73]">Rest (s)</span>
+                              <div className="flex items-center space-x-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoutineExercise(idx, {
+                                      restSeconds: Math.max(15, re.restSeconds - 15),
+                                    })
+                                  }
+                                  className="w-5 h-5 rounded-md apple-inset flex items-center justify-center"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  step="15"
+                                  min="15"
+                                  max="600"
+                                  value={re.restSeconds}
+                                  onChange={(e) =>
+                                    updateRoutineExercise(idx, {
+                                      restSeconds: Math.max(15, parseInt(e.target.value, 10) || 60),
+                                    })
+                                  }
+                                  className="w-9 bg-transparent text-xs font-bold text-center focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateRoutineExercise(idx, {
+                                      restSeconds: Math.min(600, re.restSeconds + 15),
+                                    })
+                                  }
+                                  className="w-5 h-5 rounded-md apple-inset flex items-center justify-center"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={!routineName.trim() || routineExercises.length === 0}
+                  className="w-full py-3 rounded-2xl apple-button-primary text-xs font-bold disabled:opacity-50 shrink-0"
+                >
+                  {editingRoutineId ? 'Save Changes' : 'Save Routine'}
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="relative shrink-0">
+                  <Search className="w-4 h-4 text-[#86868b] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={routinePickerSearch}
+                    onChange={(e) => setRoutinePickerSearch(e.target.value)}
+                    placeholder="Search movements to add..."
+                    className="w-full apple-inset rounded-xl pl-9 pr-3 py-2 text-xs focus:outline-none"
+                  />
+                </div>
+                <div className="flex space-x-1.5 overflow-x-auto pb-1 shrink-0">
+                  {MUSCLE_GROUPS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setRoutinePickerMuscle(m)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 ${
+                        routinePickerMuscle === m ? 'apple-button-primary' : 'apple-inset text-[#6e6e73]'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex-1 overflow-y-auto space-y-1.5">
+                  {exercises
+                    .filter((ex) => {
+                      if (routinePickerMuscle !== 'All' && ex.muscleGroup !== routinePickerMuscle) return false;
+                      if (routinePickerSearch.trim()) {
+                        const q = routinePickerSearch.toLowerCase();
+                        return ex.name.toLowerCase().includes(q) || ex.equipment.toLowerCase().includes(q);
                       }
-                    }}
-                    className={`w-full text-left rounded-xl px-3 py-2 text-xs flex items-center justify-between ${
-                      selected ? 'bg-[#0071e3]/15 text-[#0071e3] font-semibold' : 'apple-inset'
-                    }`}
-                  >
-                    <span>{ex.name}</span>
-                    {selected ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="submit"
-              disabled={!routineName.trim() || routineExercises.length === 0}
-              className="w-full py-2.5 rounded-xl apple-button-primary text-xs font-bold disabled:opacity-50"
-            >
-              {editingRoutineId ? 'Save Changes' : 'Save Routine'}
-            </button>
+                      return true;
+                    })
+                    .map((ex) => {
+                      const selected = routineExercises.some((re) => re.exerciseId === ex.id);
+                      return (
+                        <button
+                          key={ex.id}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic('light');
+                            if (selected) {
+                              setRoutineExercises((prev) => prev.filter((re) => re.exerciseId !== ex.id));
+                            } else {
+                              const prev = prevStats[ex.id]?.lastSets[0];
+                              setRoutineExercises((prevList) => [
+                                ...prevList,
+                                {
+                                  exerciseId: ex.id,
+                                  exerciseName: ex.name,
+                                  muscleGroup: ex.muscleGroup,
+                                  targetSets: 3,
+                                  targetReps: '8-12',
+                                  ...(prev?.weightKg ? { targetWeightKg: prev.weightKg } : {}),
+                                  restSeconds: 90,
+                                },
+                              ]);
+                            }
+                          }}
+                          className={`w-full text-left rounded-xl px-3 py-2.5 text-xs flex items-center justify-between ${
+                            selected ? 'bg-[#0071e3]/15 text-[#0071e3] font-semibold' : 'apple-inset'
+                          }`}
+                        >
+                          <div>
+                            <div>{ex.name}</div>
+                            <div className="text-[10px] opacity-75">
+                              {ex.muscleGroup} · {ex.equipment}
+                            </div>
+                          </div>
+                          {selected ? <Check className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                        </button>
+                      );
+                    })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRoutineModalView('selected')}
+                  className="w-full py-2.5 rounded-2xl apple-button-primary text-xs font-bold flex items-center justify-center space-x-1.5 shrink-0"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Done — Edit Selected ({routineExercises.length})</span>
+                </button>
+              </>
+            )}
           </form>
         </div>
       )}

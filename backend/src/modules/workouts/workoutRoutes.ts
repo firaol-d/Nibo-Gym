@@ -22,6 +22,7 @@ const saveRoutineSchema = z.object({
         muscleGroup: z.string().min(1),
         targetSets: z.number().int().min(1).max(20),
         targetReps: z.string().min(1).max(20),
+        targetWeightKg: z.number().min(0).max(1000).optional(),
         restSeconds: z.number().int().min(10).max(600),
       })
     )
