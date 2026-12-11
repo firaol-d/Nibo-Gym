@@ -205,17 +205,16 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
       const usedNative = await tryNativeFileShare();
       if (usedNative) return;
 
-      const copiedImg = await copyPngToClipboard(imageDataUrl);
-      await handleSave();
-
-      // Always open via https:// Universal/App Link through Telegram.WebApp.openLink
-      // (avoids Android WebView net::ERR_UNKNOWN_URL_SCHEME on instagram:// custom schemes)
-      openExternalLink('https://www.instagram.com/');
+      // In Telegram WebView where OS file share & custom schemes are blocked:
+      // 1. Copy/Save PNG + open our real Chrome/Safari Story handoff page (/api/snapshot/:id/view),
+      //    where Share Image to Story (Web Share API) and Android intent://story-camera work cleanly!
+      await copyPngToClipboard(imageDataUrl);
+      const urls = await ensureHostedUrls();
+      await downloadTelegramFile(urls.downloadUrl, fileName).catch(() => null);
+      openExternalLink(urls.sharePageUrl);
       setNotice({
         type: 'ok',
-        text: copiedImg
-          ? 'Snapshot saved & copied — tap + in Instagram to post to your Story!'
-          : 'Snapshot saved & opening Instagram — tap + Story and pick the image from your gallery!',
+        text: 'Opened browser Story launcher — tap "Share Image to Story" or "Open IG Story Camera"!',
       });
     } catch (err: any) {
       setNotice({ type: 'err', text: err.message });
