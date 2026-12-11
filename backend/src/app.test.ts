@@ -148,6 +148,22 @@ describe("NiboGym API End-to-End Flow", () => {
     expect(waterRes.status).toBe(200);
     expect(((await waterRes.json()) as any).waterMl).toBe(500);
 
+    const reverseWater = await fetch(`${baseUrl}/api/nutrition/water`, {
+      method: "POST",
+      headers: { Authorization: authHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({ deltaMl: -250 }),
+    });
+    expect(reverseWater.status).toBe(200);
+    expect(((await reverseWater.json()) as any).waterMl).toBe(250);
+
+    const floorWater = await fetch(`${baseUrl}/api/nutrition/water`, {
+      method: "POST",
+      headers: { Authorization: authHeader, "Content-Type": "application/json" },
+      body: JSON.stringify({ deltaMl: -500 }),
+    });
+    expect(floorWater.status).toBe(200);
+    expect(((await floorWater.json()) as any).waterMl).toBe(0);
+
     const weightRes = await fetch(`${baseUrl}/api/metrics/weight`, {
       method: "POST",
       headers: { Authorization: authHeader, "Content-Type": "application/json" },

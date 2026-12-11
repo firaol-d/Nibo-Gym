@@ -4,9 +4,11 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Droplets,
   Flame,
   Globe,
   Loader2,
+  Minus,
   Plus,
   Search,
   Trash2,
@@ -59,7 +61,7 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
   const [searchQ, setSearchQ] = useState('');
   const [barcodeInput, setBarcodeInput] = useState('');
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
-  const [servings, setServings] = useState(1);
+  const [servingsInput, setServingsInput] = useState('1');
 
   // Saved Meal Builder
   const [showMealBuilder, setShowMealBuilder] = useState(false);
@@ -136,7 +138,7 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
     try {
       const res = await api.lookupBarcode(barcodeInput.trim());
       setSelectedFood(res.food);
-      setServings(1);
+      setServingsInput('1');
       setBarcodeInput('');
     } catch (err: any) {
       setErrorMsg(err.message);
@@ -145,23 +147,31 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
     }
   };
 
+  const parsedServingsNum = parseFloat(servingsInput);
+  const effectiveServings =
+    Number.isFinite(parsedServingsNum) && parsedServingsNum > 0 ? parsedServingsNum : 0;
+
   const handleLogFoodItem = async () => {
     if (!selectedFood || !pickerMeal) return;
+    const finalServings = Math.max(
+      0.05,
+      Number.isFinite(parsedServingsNum) && parsedServingsNum > 0 ? parsedServingsNum : 1
+    );
     await api.logFood({
       loggedDate: date,
       mealType: pickerMeal,
       foodId: selectedFood.id,
       name: selectedFood.name,
-      servings,
-      servingLabel: `${Math.round(selectedFood.servingSize * servings * 10) / 10} ${selectedFood.servingUnit}`,
-      calories: Math.round(selectedFood.calories * servings),
-      proteinG: Math.round(selectedFood.proteinG * servings * 10) / 10,
-      carbsG: Math.round(selectedFood.carbsG * servings * 10) / 10,
-      fatG: Math.round(selectedFood.fatG * servings * 10) / 10,
+      servings: finalServings,
+      servingLabel: `${Math.round(selectedFood.servingSize * finalServings * 10) / 10} ${selectedFood.servingUnit}`,
+      calories: Math.round(selectedFood.calories * finalServings),
+      proteinG: Math.round(selectedFood.proteinG * finalServings * 10) / 10,
+      carbsG: Math.round(selectedFood.carbsG * finalServings * 10) / 10,
+      fatG: Math.round(selectedFood.fatG * finalServings * 10) / 10,
     });
     triggerHaptic('success');
     setSelectedFood(null);
-    setServings(1);
+    setServingsInput('1');
     setPickerMeal(null);
     await loadAll(date);
     onNutritionUpdated();
@@ -236,6 +246,7 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
     });
     setFoods((prev) => [res.food, ...prev]);
     setSelectedFood(res.food);
+    setServingsInput('1');
     setPickerTab('search');
     setCustomName('');
     setCustomCal('');
@@ -318,6 +329,58 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
           <div className="apple-inset rounded-xl py-1.5">
             <div className="text-xs font-bold text-amber-500">{Math.round(consumed.fatG)}g</div>
             <div className="text-[10px] text-[#6e6e73]">of {targets.fatG}g F</div>
+          </div>
+        </div>
+
+        <div className="apple-inset rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-1.5 text-xs font-semibold text-sky-600 dark:text-sky-400">
+            <Droplets className="w-3.5 h-3.5" />
+            <span>
+              {consumed.waterMl} / {targets.waterMl} ml
+            </span>
+          </div>
+          <div className="flex items-center space-x-1.5">
+            <button
+              type="button"
+              disabled={consumed.waterMl <= 0}
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(-250, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              title="Reverse 250ml"
+              className="px-2 py-1 rounded-lg bg-rose-500/10 text-rose-500 text-[11px] font-bold flex items-center space-x-0.5 apple-press disabled:opacity-40"
+            >
+              <Minus className="w-3 h-3" />
+              <span>250</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(250, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              className="px-2 py-1 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[11px] font-bold flex items-center space-x-0.5 apple-press"
+            >
+              <Plus className="w-3 h-3" />
+              <span>250</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(500, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              className="px-2 py-1 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[11px] font-bold flex items-center space-x-0.5 apple-press"
+            >
+              <Plus className="w-3 h-3" />
+              <span>500</span>
+            </button>
           </div>
         </div>
 
@@ -444,34 +507,47 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
                   <div className="flex items-center space-x-2 pt-1">
                     <label className="text-xs font-semibold">Servings:</label>
                     <input
-                      type="number"
-                      step="0.25"
-                      min="0.25"
-                      value={servings}
-                      onChange={(e) => setServings(Math.max(0.25, parseFloat(e.target.value) || 1))}
+                      type="text"
+                      inputMode="decimal"
+                      value={servingsInput}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(',', '.');
+                        if (/^\d*\.?\d*$/.test(raw)) {
+                          setServingsInput(raw);
+                        }
+                      }}
+                      onBlur={() => {
+                        const n = parseFloat(servingsInput);
+                        if (!servingsInput.trim() || !Number.isFinite(n) || n <= 0) {
+                          setServingsInput('1');
+                        }
+                      }}
+                      placeholder="1"
                       className="w-24 bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-1.5 text-xs font-bold border border-black/10 dark:border-white/10"
                     />
                   </div>
                   <div className="grid grid-cols-4 gap-2 pt-2 text-center">
                     <div className="bg-white dark:bg-[#1c1c1e] rounded-xl py-1.5">
-                      <div className="text-xs font-bold">{Math.round(selectedFood.calories * servings)}</div>
+                      <div className="text-xs font-bold">
+                        {Math.round(selectedFood.calories * effectiveServings)}
+                      </div>
                       <div className="text-[10px] text-[#6e6e73]">kcal</div>
                     </div>
                     <div className="bg-white dark:bg-[#1c1c1e] rounded-xl py-1.5">
                       <div className="text-xs font-bold text-[#0071e3]">
-                        {Math.round(selectedFood.proteinG * servings * 10) / 10}g
+                        {Math.round(selectedFood.proteinG * effectiveServings * 10) / 10}g
                       </div>
                       <div className="text-[10px] text-[#6e6e73]">Protein</div>
                     </div>
                     <div className="bg-white dark:bg-[#1c1c1e] rounded-xl py-1.5">
                       <div className="text-xs font-bold text-[#34c759]">
-                        {Math.round(selectedFood.carbsG * servings * 10) / 10}g
+                        {Math.round(selectedFood.carbsG * effectiveServings * 10) / 10}g
                       </div>
                       <div className="text-[10px] text-[#6e6e73]">Carbs</div>
                     </div>
                     <div className="bg-white dark:bg-[#1c1c1e] rounded-xl py-1.5">
                       <div className="text-xs font-bold text-amber-500">
-                        {Math.round(selectedFood.fatG * servings * 10) / 10}g
+                        {Math.round(selectedFood.fatG * effectiveServings * 10) / 10}g
                       </div>
                       <div className="text-[10px] text-[#6e6e73]">Fat</div>
                     </div>
@@ -556,7 +632,7 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
                           type="button"
                           onClick={() => {
                             setSelectedFood(f);
-                            setServings(1);
+                            setServingsInput('1');
                           }}
                           className="w-full text-left apple-inset rounded-2xl p-3 flex items-center justify-between apple-press"
                         >
@@ -743,7 +819,59 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-3">
           <form onSubmit={handleSaveNewMeal} className="w-full max-w-md apple-glass-card rounded-3xl p-5 max-h-[85vh] flex flex-col space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
+              <div className="apple-inset rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-1.5 text-xs font-semibold text-sky-600 dark:text-sky-400">
+            <Droplets className="w-3.5 h-3.5" />
+            <span>
+              {consumed.waterMl} / {targets.waterMl} ml
+            </span>
+          </div>
+          <div className="flex items-center space-x-1.5">
+            <button
+              type="button"
+              disabled={consumed.waterMl <= 0}
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(-250, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              title="Reverse 250ml"
+              className="px-2 py-1 rounded-lg bg-rose-500/10 text-rose-500 text-[11px] font-bold flex items-center space-x-0.5 apple-press disabled:opacity-40"
+            >
+              <Minus className="w-3 h-3" />
+              <span>250</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(250, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              className="px-2 py-1 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[11px] font-bold flex items-center space-x-0.5 apple-press"
+            >
+              <Plus className="w-3 h-3" />
+              <span>250</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(500, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              className="px-2 py-1 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[11px] font-bold flex items-center space-x-0.5 apple-press"
+            >
+              <Plus className="w-3 h-3" />
+              <span>500</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center space-x-2">
                 <UtensilsCrossed className="w-4 h-4 text-[#0071e3]" />
                 <h3 className="text-sm font-bold">Build Saved Meal</h3>
               </div>
@@ -830,7 +958,59 @@ export const FuelView: React.FC<FuelViewProps> = ({ onNutritionUpdated }) => {
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <form onSubmit={handleQuickAdd} className="w-full max-w-sm apple-glass-card rounded-3xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <div className="flex items-center space-x-2">
+              <div className="apple-inset rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-1.5 text-xs font-semibold text-sky-600 dark:text-sky-400">
+            <Droplets className="w-3.5 h-3.5" />
+            <span>
+              {consumed.waterMl} / {targets.waterMl} ml
+            </span>
+          </div>
+          <div className="flex items-center space-x-1.5">
+            <button
+              type="button"
+              disabled={consumed.waterMl <= 0}
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(-250, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              title="Reverse 250ml"
+              className="px-2 py-1 rounded-lg bg-rose-500/10 text-rose-500 text-[11px] font-bold flex items-center space-x-0.5 apple-press disabled:opacity-40"
+            >
+              <Minus className="w-3 h-3" />
+              <span>250</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(250, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              className="px-2 py-1 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[11px] font-bold flex items-center space-x-0.5 apple-press"
+            >
+              <Plus className="w-3 h-3" />
+              <span>250</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                triggerHaptic('light');
+                await api.addWater(500, date);
+                await loadAll(date);
+                onNutritionUpdated();
+              }}
+              className="px-2 py-1 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 text-[11px] font-bold flex items-center space-x-0.5 apple-press"
+            >
+              <Plus className="w-3 h-3" />
+              <span>500</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center space-x-2">
                 <Flame className="w-4 h-4 text-[#0071e3]" />
                 <h3 className="text-sm font-bold">Quick Add Calories</h3>
               </div>

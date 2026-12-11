@@ -1015,7 +1015,12 @@ export class NotionStore implements NiboStore {
     const pages = await this.notion.queryAllPages(this.dbs.adsDbId, {
       sorts: [{ property: "Scheduled At", direction: "descending" }],
     });
-    const ads = pages.map((pg) => this.mapAdPage(pg));
+    const ads = pages
+      .filter((pg) => {
+        const p = pg.properties || {};
+        return Boolean(getTitle(p["Campaign Title"]).trim() || getText(p["Ad Text"]).trim());
+      })
+      .map((pg) => this.mapAdPage(pg));
     this.adsCache = { fetchedAt: Date.now(), value: ads };
     return ads;
   }

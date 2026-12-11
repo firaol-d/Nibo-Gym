@@ -3,7 +3,9 @@ import {
   Droplets,
   Dumbbell,
   Flame,
+  Minus,
   Plus,
+  RotateCcw,
   Scale,
   Sparkles,
   Utensils,
@@ -39,6 +41,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   );
   const [savingWeight, setSavingWeight] = useState(false);
   const [weightSaved, setWeightSaved] = useState(false);
+  const [waterUndoStack, setWaterUndoStack] = useState<number[]>([]);
 
   const targetCal = nutrition?.targets.calories ?? profile.calorieTarget;
   const consumedCal = nutrition?.consumed.calories ?? 0;
@@ -227,18 +230,50 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <Droplets className="w-4 h-4 text-sky-500" />
               <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">Hydration</span>
             </div>
-            <span className="text-xs font-semibold text-sky-500">
-              {waterMl} / {waterTarget} ml
-            </span>
+            <div className="flex items-center space-x-2">
+              {waterUndoStack.length > 0 && waterMl > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lastDelta = waterUndoStack[waterUndoStack.length - 1];
+                    setWaterUndoStack((prev) => prev.slice(0, -1));
+                    triggerHaptic('light');
+                    onAddWater(-lastDelta);
+                  }}
+                  title="Undo last water input"
+                  className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-500 text-[10px] font-bold flex items-center space-x-1 apple-press"
+                >
+                  <RotateCcw className="w-2.5 h-2.5" />
+                  <span>Undo</span>
+                </button>
+              )}
+              <span className="text-xs font-semibold text-sky-500">
+                {waterMl} / {waterTarget} ml
+              </span>
+            </div>
           </div>
           <div className="h-2 w-full rounded-full bg-black/5 dark:bg-white/10 overflow-hidden">
             <div className="h-full bg-sky-500 rounded-full transition-all duration-300" style={{ width: `${waterPct}%` }} />
           </div>
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-1.5">
+            <button
+              type="button"
+              disabled={waterMl <= 0}
+              onClick={() => {
+                triggerHaptic('light');
+                onAddWater(-250);
+              }}
+              title="Reverse 250ml"
+              className="py-1.5 px-2.5 rounded-xl bg-rose-500/10 text-rose-500 text-xs font-semibold apple-press flex items-center justify-center space-x-0.5 disabled:opacity-40"
+            >
+              <Minus className="w-3 h-3" />
+              <span>250</span>
+            </button>
             <button
               type="button"
               onClick={() => {
                 triggerHaptic('light');
+                setWaterUndoStack((prev) => [...prev, 250]);
                 onAddWater(250);
               }}
               className="flex-1 py-1.5 rounded-xl apple-inset text-xs font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] apple-press flex items-center justify-center space-x-1"
@@ -250,6 +285,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               type="button"
               onClick={() => {
                 triggerHaptic('light');
+                setWaterUndoStack((prev) => [...prev, 500]);
                 onAddWater(500);
               }}
               className="flex-1 py-1.5 rounded-xl apple-inset text-xs font-semibold text-[#1d1d1f] dark:text-[#f5f5f7] apple-press flex items-center justify-center space-x-1"
