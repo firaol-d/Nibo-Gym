@@ -111,8 +111,6 @@ export function createApp(options: AppOptions = {}) {
         : `${req.protocol}://${req.get("host")}`;
     const imgUrl = `${origin}/api/snapshot/${id}?inline=1`;
     const stickerUrl = `${origin}/api/snapshot/${id}`;
-    const igIntentUrl =
-      "intent://story-camera#Intent;package=com.instagram.android;scheme=instagram;S.browser_fallback_url=https%3A%2F%2Fwww.instagram.com%2F;end;";
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.send(`<!doctype html>
 <html lang="en">
@@ -130,19 +128,12 @@ export function createApp(options: AppOptions = {}) {
 <body style="margin:0;min-height:100vh;background:#070b14;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;gap:16px;">
   <img src="${imgUrl}" alt="NiboGym Snapshot" style="max-width:400px;width:100%;border-radius:20px;box-shadow:0 20px 50px rgba(0,0,0,0.5);" />
   <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:10px;max-width:400px;width:100%;">
-    <button id="shareBtn" style="flex:1;min-width:160px;background:linear-gradient(135deg,#d946ef,#f43f5e,#f59e0b);color:#fff;border:none;padding:12px 16px;border-radius:999px;font-weight:700;font-size:14px;cursor:pointer;">Share Image to Story</button>
-    <a id="igBtn" href="${igIntentUrl}" style="flex:1;min-width:160px;text-align:center;background:#1e293b;color:#fff;text-decoration:none;padding:12px 16px;border-radius:999px;font-weight:700;font-size:14px;">Open IG Story Camera</a>
-    <a href="${stickerUrl}" download="nibogym-snapshot.png" style="flex:1;min-width:140px;text-align:center;background:#0071e3;color:#fff;text-decoration:none;padding:12px 16px;border-radius:999px;font-weight:700;font-size:14px;">Save Image</a>
+    <button id="shareBtn" style="flex:1;min-width:200px;background:linear-gradient(135deg,#0071e3,#5856d6);color:#fff;border:none;padding:13px 18px;border-radius:999px;font-weight:700;font-size:15px;cursor:pointer;">Share to My Socials</button>
+    <a href="${stickerUrl}" download="nibogym-snapshot.png" style="flex:1;min-width:140px;text-align:center;background:rgba(255,255,255,0.12);color:#fff;text-decoration:none;padding:13px 16px;border-radius:999px;font-weight:700;font-size:14px;">Save Image</a>
   </div>
-  <p id="hint" style="margin:0;font-size:12px;color:#94a3b8;text-align:center;max-width:360px;">Tap <b>Share Image to Story</b> to send directly to Instagram, or <b>Save Image</b> + <b>Open IG Story Camera</b>.</p>
+  <p id="hint" style="margin:0;font-size:12px;color:#94a3b8;text-align:center;max-width:340px;">Tap <b>Share to My Socials</b> to open your phone share menu (Instagram, WhatsApp, Snapchat, Telegram &amp; more).</p>
   <script>
     (function(){
-      var isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
-      var isAndroid = /Android/i.test(navigator.userAgent);
-      var igBtn = document.getElementById('igBtn');
-      if (isIos) igBtn.href = 'instagram://story-camera';
-      else if (!isAndroid) igBtn.href = 'https://www.instagram.com/';
-
       var btn = document.getElementById('shareBtn');
       btn.addEventListener('click', async function() {
         try {
@@ -153,8 +144,12 @@ export function createApp(options: AppOptions = {}) {
             await navigator.share({ files: [file], title: 'NiboGym Daily Snapshot' });
             return;
           }
+          if (navigator.share) {
+            await navigator.share({ title: 'NiboGym Daily Snapshot', url: window.location.href });
+            return;
+          }
         } catch (e) {}
-        window.location.href = igBtn.href;
+        document.getElementById('hint').textContent = 'Use Save Image to download the snapshot to your device.';
       });
     })();
   </script>
