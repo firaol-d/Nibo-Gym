@@ -120,7 +120,7 @@ export function verifyTelegramInitData(
 
 export function createTelegramAuthMiddleware(options: TelegramAuthOptions = {}) {
   const botToken = options.botToken ?? env.TELEGRAM_BOT_TOKEN;
-  const maxAgeSeconds = options.maxAgeSeconds ?? 30 * 86400;
+  const maxAgeSeconds = options.maxAgeSeconds ?? 86400; // 24 hours per Telegram WebApp guidance
   const nodeEnv = options.nodeEnv ?? env.NODE_ENV;
   const allowLocalDevAuth = options.allowLocalDevAuth ?? env.ALLOW_LOCAL_DEV_AUTH;
   const localDevUserId = options.localDevUserId ?? env.LOCAL_DEV_USER_ID;

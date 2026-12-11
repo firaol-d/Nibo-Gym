@@ -31,6 +31,7 @@ describe("NiboGym API End-to-End Flow", () => {
   let authHeader: string;
 
   beforeAll(async () => {
+    env.PRO_PROMO_CODES = "NIBOPRO";
     const store = new JsonStore(null);
     const { app } = createApp({ store });
     authHeader = `tma ${generateTestInitData(554433, "Abebe", env.TELEGRAM_BOT_TOKEN)}`;

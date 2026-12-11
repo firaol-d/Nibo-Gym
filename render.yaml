@@ -59,6 +59,9 @@ services:
         value: "150"
       - key: PREMIUM_STARS_PRICE
         value: "180"
+      - key: PRO_PROMO_CODES
+        value: ""
+        value: "180"
       - key: PRO_DURATION_DAYS
         value: "30"
       - key: PRO_PROMO_CODES

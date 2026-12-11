@@ -303,7 +303,32 @@ export class NotionStore implements NiboStore {
     return saved;
   }
 
+  private async verifyOwnedPage(
+    pageId: string,
+    expectedDatabaseId: string,
+    telegramId: number
+  ): Promise<boolean> {
+    if (!pageId || !expectedDatabaseId) return false;
+    try {
+      const page: any = await this.notion.execute((c) => c.pages.retrieve({ page_id: pageId }));
+      const parentDb = String(page?.parent?.database_id || "").replace(/-/g, "").toLowerCase();
+      const targetDb = expectedDatabaseId.replace(/-/g, "").toLowerCase();
+      if (parentDb && parentDb !== targetDb) return false;
+
+      const prop = page?.properties?.["Telegram ID"];
+      if (!prop) return false;
+      const ownerStr =
+        prop.type === "title" ? getTitle(prop).trim() : getText(prop).trim();
+      return ownerStr === String(telegramId);
+    } catch {
+      return false;
+    }
+  }
+
   async deleteExercise(telegramId: number, exerciseId: string): Promise<boolean> {
+    if (!(await this.verifyOwnedPage(exerciseId, this.dbs.exercisesDbId, telegramId))) {
+      return false;
+    }
     try {
       await this.notion.updatePage({ page_id: exerciseId, archived: true });
       this.customExercisesCache.delete(telegramId);
@@ -368,6 +393,9 @@ export class NotionStore implements NiboStore {
   }
 
   async deleteRoutine(telegramId: number, routineId: string): Promise<boolean> {
+    if (!(await this.verifyOwnedPage(routineId, this.dbs.routinesDbId, telegramId))) {
+      return false;
+    }
     try {
       await this.notion.updatePage({ page_id: routineId, archived: true });
       this.routinesCache.delete(telegramId);
@@ -428,6 +456,9 @@ export class NotionStore implements NiboStore {
   }
 
   async deleteSession(telegramId: number, sessionId: string): Promise<boolean> {
+    if (!(await this.verifyOwnedPage(sessionId, this.dbs.workoutsDbId, telegramId))) {
+      return false;
+    }
     try {
       await this.notion.updatePage({ page_id: sessionId, archived: true });
       this.sessionsCache.delete(telegramId);
@@ -488,6 +519,9 @@ export class NotionStore implements NiboStore {
   }
 
   async deleteFood(telegramId: number, foodId: string): Promise<boolean> {
+    if (!(await this.verifyOwnedPage(foodId, this.dbs.foodsDbId, telegramId))) {
+      return false;
+    }
     try {
       await this.notion.updatePage({ page_id: foodId, archived: true });
       this.customFoodsCache.delete(telegramId);
@@ -547,6 +581,9 @@ export class NotionStore implements NiboStore {
   }
 
   async deleteSavedMeal(telegramId: number, mealId: string): Promise<boolean> {
+    if (!(await this.verifyOwnedPage(mealId, this.dbs.foodsDbId, telegramId))) {
+      return false;
+    }
     try {
       await this.notion.updatePage({ page_id: mealId, archived: true });
       this.savedMealsCache.delete(telegramId);
@@ -648,6 +685,9 @@ export class NotionStore implements NiboStore {
   }
 
   async deleteNutritionLog(telegramId: number, logId: string): Promise<boolean> {
+    if (!(await this.verifyOwnedPage(logId, this.dbs.nutritionDbId, telegramId))) {
+      return false;
+    }
     try {
       await this.notion.updatePage({ page_id: logId, archived: true });
       for (const key of this.nutritionCache.keys()) {
@@ -775,6 +815,9 @@ export class NotionStore implements NiboStore {
   }
 
   async deleteBodyMetric(telegramId: number, metricId: string): Promise<boolean> {
+    if (!(await this.verifyOwnedPage(metricId, this.dbs.metricsDbId, telegramId))) {
+      return false;
+    }
     try {
       await this.notion.updatePage({ page_id: metricId, archived: true });
       this.metricsCache.delete(telegramId);

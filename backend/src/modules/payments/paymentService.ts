@@ -32,6 +32,8 @@ export function computeDiscountedPrice(basePrice: number, discountPct?: number |
 
 export class PaymentService {
   readonly verifyEt: VerifyEtService;
+  private refLocks = new Map<string, Promise<unknown>>();
+  private promoLocks = new Map<string, Promise<unknown>>();
 
   constructor(
     private store: NiboStore,
@@ -39,6 +41,23 @@ export class PaymentService {
     private bot?: any
   ) {
     this.verifyEt = new VerifyEtService();
+  }
+
+  private async withKeyLock<T>(
+    map: Map<string, Promise<unknown>>,
+    key: string,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const prev = map.get(key) ?? Promise.resolve();
+    const run = prev.catch(() => {}).then(fn);
+    map.set(key, run);
+    try {
+      return await run;
+    } finally {
+      if (map.get(key) === run) {
+        map.delete(key);
+      }
+    }
   }
 
   setBot(bot: any) {
@@ -129,66 +148,68 @@ export class PaymentService {
     input: { plan: PaidPlanTier; provider: VerifyEtProvider; referenceNumber: string }
   ) {
     const cleanRef = input.referenceNumber.trim().toUpperCase();
-    const existingRef = await this.store.findPaymentByReference(cleanRef);
-    if (existingRef) {
-      const err = new Error("This transaction reference has already been used.");
-      (err as any).statusCode = 409;
-      throw err;
-    }
+    return this.withKeyLock(this.refLocks, cleanRef, async () => {
+      const existingRef = await this.store.findPaymentByReference(cleanRef);
+      if (existingRef) {
+        const err = new Error("This transaction reference has already been used.");
+        (err as any).statusCode = 409;
+        throw err;
+      }
 
-    const profile = await this.userService.getOrCreateUser(tgUser);
-    const pricing = this.getPlanPricing(profile);
-    const expectedAmount =
-      input.plan === "premium" ? pricing.premiumPriceEtb : pricing.proPriceEtb;
+      const profile = await this.userService.getOrCreateUser(tgUser);
+      const pricing = this.getPlanPricing(profile);
+      const expectedAmount =
+        input.plan === "premium" ? pricing.premiumPriceEtb : pricing.proPriceEtb;
 
-    const verification = await this.verifyEt.verifyTransaction({
-      provider: input.provider,
-      referenceNumber: cleanRef,
-      expectedAmount,
+      const verification = await this.verifyEt.verifyTransaction({
+        provider: input.provider,
+        referenceNumber: cleanRef,
+        expectedAmount,
+      });
+
+      if (!verification.verified) {
+        const err = new Error(verification.error || "Verify.et could not confirm this transaction.");
+        (err as any).statusCode = 400;
+        throw err;
+      }
+
+      const now = new Date().toISOString();
+      const payment: ProPayment = {
+        id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+        telegramId: tgUser.id,
+        plan: input.plan,
+        provider: "verify_et",
+        amount: String(verification.amount ?? expectedAmount),
+        currency: verification.currency || "ETB",
+        status: "approved",
+        reference: cleanRef,
+        proofUrl: "",
+        createdAt: now,
+        resolvedAt: now,
+      };
+
+      await this.store.createPayment(payment);
+      const updatedProfile = await this.activatePlan(tgUser.id, input.plan, env.PRO_DURATION_DAYS, true);
+
+      if (this.bot?.api?.sendMessage) {
+        const label = input.plan === "premium" ? "Premium (Ad-Free)" : "Pro";
+        await this.bot.api
+          .sendMessage(
+            tgUser.id,
+            `🎉 *NiboGym ${label} Activated!*\nYour Verify.et reference \`${cleanRef}\` (${payment.amount} ETB) was confirmed immediately. Your account is now *${input.plan.toUpperCase()}* for ${env.PRO_DURATION_DAYS} days!`,
+            { parse_mode: "Markdown" }
+          )
+          .catch(() => {});
+      }
+
+      return {
+        payment,
+        profile: updatedProfile,
+        access: getUserAccessState(updatedProfile),
+        pricing: this.getPlanPricing(updatedProfile),
+        verification,
+      };
     });
-
-    if (!verification.verified) {
-      const err = new Error(verification.error || "Verify.et could not confirm this transaction.");
-      (err as any).statusCode = 400;
-      throw err;
-    }
-
-    const now = new Date().toISOString();
-    const payment: ProPayment = {
-      id: `pay-${crypto.randomUUID().slice(0, 8)}`,
-      telegramId: tgUser.id,
-      plan: input.plan,
-      provider: "verify_et",
-      amount: String(verification.amount ?? expectedAmount),
-      currency: verification.currency || "ETB",
-      status: "approved",
-      reference: cleanRef,
-      proofUrl: "",
-      createdAt: now,
-      resolvedAt: now,
-    };
-
-    await this.store.createPayment(payment);
-    const updatedProfile = await this.activatePlan(tgUser.id, input.plan, env.PRO_DURATION_DAYS, true);
-
-    if (this.bot?.api?.sendMessage) {
-      const label = input.plan === "premium" ? "Premium (Ad-Free)" : "Pro";
-      await this.bot.api
-        .sendMessage(
-          tgUser.id,
-          `🎉 *NiboGym ${label} Activated!*\nYour Verify.et reference \`${cleanRef}\` (${payment.amount} ETB) was confirmed immediately. Your account is now *${input.plan.toUpperCase()}* for ${env.PRO_DURATION_DAYS} days!`,
-          { parse_mode: "Markdown" }
-        )
-        .catch(() => {});
-    }
-
-    return {
-      payment,
-      profile: updatedProfile,
-      access: getUserAccessState(updatedProfile),
-      pricing: this.getPlanPricing(updatedProfile),
-      verification,
-    };
   }
 
   async createStarsInvoiceLink(
@@ -268,155 +289,158 @@ export class PaymentService {
       throw err;
     }
 
-    const profile = await this.userService.getOrCreateUser(tgUser);
-    if ((profile.redeemedPromos || []).includes(normalized)) {
-      const err = new Error("You have already redeemed this promo code.");
-      (err as any).statusCode = 400;
-      throw err;
-    }
-
-    const dbPromo: PromoCode | null = await this.store.getPromoByCode(normalized);
-
-    if (dbPromo) {
-      if (!dbPromo.active) {
-        const err = new Error("This promo code has been deactivated.");
-        (err as any).statusCode = 400;
-        throw err;
-      }
-      if (dbPromo.expiresAt && new Date(dbPromo.expiresAt).getTime() < Date.now()) {
-        const err = new Error("This promo code has expired.");
-        (err as any).statusCode = 400;
-        throw err;
-      }
-      if (dbPromo.currentUses >= dbPromo.maxUses) {
-        const err = new Error(
-          `Promo code limit reached (${dbPromo.maxUses}/${dbPromo.maxUses} people already claimed it).`
-        );
-        (err as any).statusCode = 400;
-        throw err;
-      }
-      if (
-        desiredPlan &&
-        dbPromo.targetPlan !== "both" &&
-        dbPromo.targetPlan !== desiredPlan
-      ) {
-        const err = new Error(
-          `This promo code only applies to the ${dbPromo.targetPlan.toUpperCase()} plan.`
-        );
+    return this.withKeyLock(this.promoLocks, normalized, async () => {
+      this.store.clearUserCache?.(tgUser.id);
+      const profile = await this.userService.getOrCreateUser(tgUser);
+      if ((profile.redeemedPromos || []).includes(normalized)) {
+        const err = new Error("You have already redeemed this promo code.");
         (err as any).statusCode = 400;
         throw err;
       }
 
-      // Reserve a slot
-      await this.store.upsertPromo({
-        ...dbPromo,
-        currentUses: dbPromo.currentUses + 1,
-      });
+      const dbPromo: PromoCode | null = await this.store.getPromoByCode(normalized);
 
-      if (dbPromo.effect === "free_days" || dbPromo.value >= 100) {
-        const days =
-          dbPromo.effect === "free_days"
-            ? Math.max(1, Math.round(dbPromo.value))
-            : env.PRO_DURATION_DAYS;
-        const activatedPlan: PaidPlanTier =
-          dbPromo.targetPlan === "premium" ||
-          (dbPromo.targetPlan === "both" && desiredPlan === "premium")
-            ? "premium"
-            : "pro";
+      if (dbPromo) {
+        if (!dbPromo.active) {
+          const err = new Error("This promo code has been deactivated.");
+          (err as any).statusCode = 400;
+          throw err;
+        }
+        if (dbPromo.expiresAt && new Date(dbPromo.expiresAt).getTime() < Date.now()) {
+          const err = new Error("This promo code has expired.");
+          (err as any).statusCode = 400;
+          throw err;
+        }
+        if (dbPromo.currentUses >= dbPromo.maxUses) {
+          const err = new Error(
+            `Promo code limit reached (${dbPromo.maxUses}/${dbPromo.maxUses} people already claimed it).`
+          );
+          (err as any).statusCode = 400;
+          throw err;
+        }
+        if (
+          desiredPlan &&
+          dbPromo.targetPlan !== "both" &&
+          dbPromo.targetPlan !== desiredPlan
+        ) {
+          const err = new Error(
+            `This promo code only applies to the ${dbPromo.targetPlan.toUpperCase()} plan.`
+          );
+          (err as any).statusCode = 400;
+          throw err;
+        }
 
-        const now = new Date().toISOString();
-        const payment = await this.store.createPayment({
-          id: `pay-${crypto.randomUUID().slice(0, 8)}`,
-          telegramId: tgUser.id,
-          plan: activatedPlan,
-          provider: "promo_code",
-          amount: "0",
-          currency: "PROMO",
-          status: "approved",
-          reference: normalized,
-          proofUrl: "",
-          createdAt: now,
-          resolvedAt: now,
+        // Reserve a slot atomically under promo lock
+        await this.store.upsertPromo({
+          ...dbPromo,
+          currentUses: dbPromo.currentUses + 1,
         });
 
-        const updatedProfile = await this.activatePlan(
-          tgUser.id,
-          activatedPlan,
-          days,
-          false,
-          normalized
-        );
+        if (dbPromo.effect === "free_days" || dbPromo.value >= 100) {
+          const days =
+            dbPromo.effect === "free_days"
+              ? Math.max(1, Math.round(dbPromo.value))
+              : env.PRO_DURATION_DAYS;
+          const activatedPlan: PaidPlanTier =
+            dbPromo.targetPlan === "premium" ||
+            (dbPromo.targetPlan === "both" && desiredPlan === "premium")
+              ? "premium"
+              : "pro";
+
+          const now = new Date().toISOString();
+          const payment = await this.store.createPayment({
+            id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+            telegramId: tgUser.id,
+            plan: activatedPlan,
+            provider: "promo_code",
+            amount: "0",
+            currency: "PROMO",
+            status: "approved",
+            reference: normalized,
+            proofUrl: "",
+            createdAt: now,
+            resolvedAt: now,
+          });
+
+          const updatedProfile = await this.activatePlan(
+            tgUser.id,
+            activatedPlan,
+            days,
+            false,
+            normalized
+          );
+
+          return {
+            mode: "activated" as const,
+            payment,
+            profile: updatedProfile,
+            access: getUserAccessState(updatedProfile),
+            pricing: this.getPlanPricing(updatedProfile),
+            message: `Promo ${normalized} unlocked ${days} days of NiboGym ${activatedPlan.toUpperCase()}!`,
+          };
+        }
+
+        // Percentage discount saved on user profile for Verify.et / Stars checkout
+        const pct = Math.min(99, Math.max(1, Math.round(dbPromo.value)));
+        const updatedProfile = await this.store.upsertUser({
+          ...profile,
+          activeDiscountPct: pct,
+          activePromoCode: normalized,
+          redeemedPromos: [...(profile.redeemedPromos || []), normalized],
+          updatedAt: new Date().toISOString(),
+        });
 
         return {
-          mode: "activated" as const,
-          payment,
+          mode: "discount" as const,
           profile: updatedProfile,
           access: getUserAccessState(updatedProfile),
           pricing: this.getPlanPricing(updatedProfile),
-          message: `Promo ${normalized} unlocked ${days} days of NiboGym ${activatedPlan.toUpperCase()}!`,
+          discountPct: pct,
+          message: `${pct}% OFF applied (${normalized})! Your discounted checkout prices are ready below.`,
         };
       }
 
-      // Percentage discount saved on user profile for Verify.et / Stars checkout
-      const pct = Math.min(99, Math.max(1, Math.round(dbPromo.value)));
-      const updatedProfile = await this.store.upsertUser({
-        ...profile,
-        activeDiscountPct: pct,
-        activePromoCode: normalized,
-        redeemedPromos: [...(profile.redeemedPromos || []), normalized],
-        updatedAt: new Date().toISOString(),
+      // Legacy env fallback (PRO_PROMO_CODES)
+      const allowed = parsePromoCodes(env.PRO_PROMO_CODES);
+      if (!allowed.includes(normalized)) {
+        const err = new Error("Invalid or expired promo code.");
+        (err as any).statusCode = 400;
+        throw err;
+      }
+
+      const now = new Date().toISOString();
+      const targetPlan: PaidPlanTier = desiredPlan === "premium" ? "premium" : "pro";
+      const payment = await this.store.createPayment({
+        id: `pay-${crypto.randomUUID().slice(0, 8)}`,
+        telegramId: tgUser.id,
+        plan: targetPlan,
+        provider: "promo_code",
+        amount: "0",
+        currency: "PROMO",
+        status: "approved",
+        reference: normalized,
+        proofUrl: "",
+        createdAt: now,
+        resolvedAt: now,
       });
 
+      const updatedProfile = await this.activatePlan(
+        tgUser.id,
+        targetPlan,
+        env.PRO_DURATION_DAYS,
+        false,
+        normalized
+      );
+
       return {
-        mode: "discount" as const,
+        mode: "activated" as const,
+        payment,
         profile: updatedProfile,
         access: getUserAccessState(updatedProfile),
         pricing: this.getPlanPricing(updatedProfile),
-        discountPct: pct,
-        message: `${pct}% OFF applied (${normalized})! Your discounted checkout prices are ready below.`,
+        message: `Promo ${normalized} activated ${targetPlan.toUpperCase()} for ${env.PRO_DURATION_DAYS} days!`,
       };
-    }
-
-    // Legacy env fallback (PRO_PROMO_CODES)
-    const allowed = parsePromoCodes(env.PRO_PROMO_CODES);
-    if (!allowed.includes(normalized)) {
-      const err = new Error("Invalid or expired promo code.");
-      (err as any).statusCode = 400;
-      throw err;
-    }
-
-    const now = new Date().toISOString();
-    const targetPlan: PaidPlanTier = desiredPlan === "premium" ? "premium" : "pro";
-    const payment = await this.store.createPayment({
-      id: `pay-${crypto.randomUUID().slice(0, 8)}`,
-      telegramId: tgUser.id,
-      plan: targetPlan,
-      provider: "promo_code",
-      amount: "0",
-      currency: "PROMO",
-      status: "approved",
-      reference: normalized,
-      proofUrl: "",
-      createdAt: now,
-      resolvedAt: now,
     });
-
-    const updatedProfile = await this.activatePlan(
-      tgUser.id,
-      targetPlan,
-      env.PRO_DURATION_DAYS,
-      false,
-      normalized
-    );
-
-    return {
-      mode: "activated" as const,
-      payment,
-      profile: updatedProfile,
-      access: getUserAccessState(updatedProfile),
-      pricing: this.getPlanPricing(updatedProfile),
-      message: `Promo ${normalized} activated ${targetPlan.toUpperCase()} for ${env.PRO_DURATION_DAYS} days!`,
-    };
   }
 
   async submitManualProof(

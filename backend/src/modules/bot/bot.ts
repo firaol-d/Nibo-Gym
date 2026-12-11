@@ -425,7 +425,7 @@ export function createBot(options: BotDependencies = {}): Bot {
     if (!data.startsWith("pro_appr:") && !data.startsWith("pro_rej:")) return;
 
     const adminIds = parseIdList(env.TELEGRAM_ADMIN_CHAT_IDS);
-    if (!ctx.from || (adminIds.length > 0 && !adminIds.includes(ctx.from.id))) {
+    if (!ctx.from || !adminIds.includes(ctx.from.id)) {
       return ctx.answerCallbackQuery({ text: "Unauthorized: Admin only.", show_alert: true });
     }
 

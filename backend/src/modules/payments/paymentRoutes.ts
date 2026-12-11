@@ -1,6 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
+import { createRateLimiter } from "../auth/rateLimitMiddleware.js";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
+import { optionalSafeHttpUrl } from "../../utils/urlValidation.js";
 import type { PaymentService } from "./paymentService.js";
 import { VERIFY_ET_PROVIDERS } from "./verifyEtService.js";
 
@@ -24,13 +26,19 @@ const starsSchema = z.object({
 const manualProofSchema = z.object({
   plan: planSchema,
   reference: z.string().min(2).max(120),
-  proofUrl: z.string().url().optional().or(z.literal("")),
+  proofUrl: optionalSafeHttpUrl,
   amount: z.string().max(40).optional(),
 });
 
 export function createPaymentRouter(paymentService: PaymentService) {
   const router = Router();
   router.use(verifyTelegramAuth);
+  const sensitivePayLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 15,
+    keyBy: "userOrIp",
+    message: "Too many payment verification attempts. Please wait a minute.",
+  });
 
   router.get("/status", async (req: AuthenticatedRequest, res) => {
     try {
@@ -42,7 +50,7 @@ export function createPaymentRouter(paymentService: PaymentService) {
     }
   });
 
-  router.post("/verify-et", async (req: AuthenticatedRequest, res) => {
+  router.post("/verify-et", sensitivePayLimiter, async (req: AuthenticatedRequest, res) => {
     try {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
       const parsed = verifyEtSchema.safeParse(req.body);
@@ -72,7 +80,7 @@ export function createPaymentRouter(paymentService: PaymentService) {
     }
   });
 
-  router.post("/redeem-promo", async (req: AuthenticatedRequest, res) => {
+  router.post("/redeem-promo", sensitivePayLimiter, async (req: AuthenticatedRequest, res) => {
     try {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
       const parsed = promoSchema.safeParse(req.body);

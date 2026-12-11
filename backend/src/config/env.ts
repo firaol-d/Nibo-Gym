@@ -72,7 +72,7 @@ export const envSchema = z.object({
     .optional()
     .default("30")
     .transform((v) => Math.max(1, parseInt(v, 10) || 30)),
-  PRO_PROMO_CODES: z.string().optional().default("NIBOPRO"),
+  PRO_PROMO_CODES: z.string().optional().default(""),
   MANUAL_PAYMENT_INSTRUCTIONS: z.string().optional().default(""),
 });
 

@@ -9,6 +9,7 @@ import { createAdminRouter } from "./modules/admin/adminRoutes.js";
 import { createAdRouter } from "./modules/ads/adRoutes.js";
 import { AdService } from "./modules/ads/adService.js";
 import { createRequireActiveAccess } from "./modules/auth/accessMiddleware.js";
+import { createRateLimiter } from "./modules/auth/rateLimitMiddleware.js";
 import { verifyTelegramAuth } from "./modules/auth/telegramAuth.js";
 import { configureBotDependencies, getBot, hasRealBotToken, shouldUseWebhook } from "./modules/bot/bot.js";
 import { createMetricsRouter } from "./modules/metrics/metricsRoutes.js";
@@ -24,6 +25,7 @@ import { createWorkoutRouter } from "./modules/workouts/workoutRoutes.js";
 import { WorkoutReminderService } from "./modules/workouts/reminderService.js";
 import { WorkoutService } from "./modules/workouts/workoutService.js";
 import { getDataStore, type NiboStore } from "./services/datastore/index.js";
+import { isSafeHttpUrl, resolveCanonicalOrigin } from "./utils/urlValidation.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,8 +37,51 @@ export interface AppOptions {
 
 export function createApp(options: AppOptions = {}) {
   const app = express();
-  app.use(cors());
-  app.use(express.json({ limit: "6mb" }));
+  app.set("trust proxy", 1);
+
+  // Baseline security headers compatible with Telegram Mini App framing
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader(
+      "Content-Security-Policy",
+      "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org;"
+    );
+    next();
+  });
+
+  // Restrict CORS in production to configured WEBAPP_URL origin
+  const corsOrigin =
+    env.NODE_ENV === "production"
+      ? env.WEBAPP_URL && isSafeHttpUrl(env.WEBAPP_URL)
+        ? [env.WEBAPP_URL.replace(/\/+$/, "")]
+        : false
+      : true;
+  app.use(cors({ origin: corsOrigin }));
+
+  // Scoped JSON payload limits: 6mb only for base64 snapshot upload routes, 256kb everywhere else
+  const smallJsonParser = express.json({ limit: "256kb" });
+  const largeSnapshotJsonParser = express.json({ limit: "6mb" });
+  app.use((req, res, next) => {
+    if (
+      req.path === "/api/metrics/share-snapshot" ||
+      req.path === "/api/metrics/host-snapshot"
+    ) {
+      return largeSnapshotJsonParser(req, res, next);
+    }
+    return smallJsonParser(req, res, next);
+  });
+
+  // Global IP rate limiter on /api routes
+  app.use(
+    "/api",
+    createRateLimiter({
+      windowMs: 60_000,
+      max: 240,
+      keyBy: "ip",
+      message: "Too many API requests. Please slow down.",
+    })
+  );
 
   const store = options.store || getDataStore();
   const userService = new UserService(store);
@@ -74,12 +119,18 @@ export function createApp(options: AppOptions = {}) {
       env.TELEGRAM_WEBHOOK_SECRET && !env.TELEGRAM_WEBHOOK_SECRET.startsWith("REPLACE_")
         ? env.TELEGRAM_WEBHOOK_SECRET
         : undefined;
-    app.use(
-      "/api/bot/webhook",
-      secret
-        ? webhookCallback(bot, "express", "return", 60_000, secret)
-        : webhookCallback(bot, "express", "return", 60_000)
-    );
+    if (env.NODE_ENV === "production" && !secret) {
+      console.error(
+        "🚨 Refusing to mount unauthenticated /api/bot/webhook in production without TELEGRAM_WEBHOOK_SECRET."
+      );
+    } else {
+      app.use(
+        "/api/bot/webhook",
+        secret
+          ? webhookCallback(bot, "express", "return", 60_000, secret)
+          : webhookCallback(bot, "express", "return", 60_000)
+      );
+    }
   }
 
   const requireActiveAccess = createRequireActiveAccess(userService);
@@ -105,10 +156,7 @@ export function createApp(options: AppOptions = {}) {
     if (!item) {
       return res.status(404).send("Snapshot expired or not found");
     }
-    const origin =
-      env.WEBAPP_URL?.startsWith("http")
-        ? env.WEBAPP_URL.replace(/\/+$/, "")
-        : `${req.protocol}://${req.get("host")}`;
+    const origin = resolveCanonicalOrigin(req);
     const imgUrl = `${origin}/api/snapshot/${id}?inline=1`;
     const stickerUrl = `${origin}/api/snapshot/${id}`;
     res.setHeader("Content-Type", "text/html; charset=utf-8");

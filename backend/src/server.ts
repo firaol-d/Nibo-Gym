@@ -50,18 +50,22 @@ if (env.NODE_ENV !== "test" && hasRealBotToken()) {
         ? env.TELEGRAM_WEBHOOK_SECRET
         : undefined;
 
-    bot.api
-      .setWebhook(webhookUrl, {
-        drop_pending_updates: false,
-        ...(secret ? { secret_token: secret } : {}),
-      })
-      .then(async () => {
-        console.log(`📡 NiboGym Telegram webhook active: ${webhookUrl}`);
-        await setupBotMenu();
-      })
-      .catch((err: any) => {
-        console.error("❌ Failed to set Telegram webhook:", err.message);
-      });
+    if (env.NODE_ENV === "production" && !secret) {
+      console.error("🚨 Skipping Telegram webhook registration: TELEGRAM_WEBHOOK_SECRET is required in production.");
+    } else {
+      bot.api
+        .setWebhook(webhookUrl, {
+          drop_pending_updates: false,
+          ...(secret ? { secret_token: secret } : {}),
+        })
+        .then(async () => {
+          console.log(`📡 NiboGym Telegram webhook active: ${webhookUrl}`);
+          await setupBotMenu();
+        })
+        .catch((err: any) => {
+          console.error("❌ Failed to set Telegram webhook:", err.message);
+        });
+    }
   } else {
     bot.api
       .deleteWebhook({ drop_pending_updates: false })

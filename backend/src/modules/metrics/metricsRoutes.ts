@@ -1,8 +1,9 @@
 import { Router } from "express";
 import { InputFile } from "grammy";
 import { z } from "zod";
-import { env } from "../../config/env.js";
+import { createRateLimiter } from "../auth/rateLimitMiddleware.js";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
+import { resolveCanonicalOrigin } from "../../utils/urlValidation.js";
 import type { MetricsService } from "./metricsService.js";
 import { saveTempSnapshot } from "./snapshotStore.js";
 
@@ -22,6 +23,12 @@ const shareSnapshotSchema = z.object({
 export function createMetricsRouter(metricsService: MetricsService, getBotFn?: () => any) {
   const router = Router();
   router.use(verifyTelegramAuth);
+  const snapshotLimiter = createRateLimiter({
+    windowMs: 5 * 60_000,
+    max: 25,
+    keyBy: "userOrIp",
+    message: "Snapshot share limit reached. Please wait a few minutes.",
+  });
 
   router.post("/weight", async (req: AuthenticatedRequest, res) => {
     try {
@@ -58,7 +65,7 @@ export function createMetricsRouter(metricsService: MetricsService, getBotFn?: (
     }
   });
 
-  router.post("/share-snapshot", async (req: AuthenticatedRequest, res) => {
+  router.post("/share-snapshot", snapshotLimiter, async (req: AuthenticatedRequest, res) => {
     try {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
       const parsed = shareSnapshotSchema.safeParse(req.body);
@@ -93,7 +100,7 @@ export function createMetricsRouter(metricsService: MetricsService, getBotFn?: (
     }
   });
 
-  router.post("/host-snapshot", async (req: AuthenticatedRequest, res) => {
+  router.post("/host-snapshot", snapshotLimiter, async (req: AuthenticatedRequest, res) => {
     try {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
       const parsed = shareSnapshotSchema.safeParse(req.body);
@@ -110,10 +117,7 @@ export function createMetricsRouter(metricsService: MetricsService, getBotFn?: (
       const mime = ext === "png" ? "image/png" : "image/jpeg";
       const buf = Buffer.from(base64Body, "base64");
       const id = saveTempSnapshot(buf, mime, ext);
-      const baseOrigin =
-        env.WEBAPP_URL?.startsWith("http")
-          ? env.WEBAPP_URL.replace(/\/+$/, "")
-          : `${req.protocol}://${req.get("host")}`;
+      const baseOrigin = resolveCanonicalOrigin(req);
       res.json({
         success: true,
         id,

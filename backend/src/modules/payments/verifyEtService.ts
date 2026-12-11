@@ -55,6 +55,19 @@ export class VerifyEtService {
     }
 
     if (!this.isConfigured) {
+      if (env.NODE_ENV === "production") {
+        return {
+          verified: false,
+          provider: req.provider,
+          referenceNumber: cleanRef,
+          amount: null,
+          currency: "ETB",
+          payerName: null,
+          rawStatus: "GATEWAY_UNCONFIGURED",
+          sandboxMode: false,
+          error: "Verify.et payment gateway is not configured on this server.",
+        };
+      }
       const simulatedSuccess =
         cleanRef.length >= 6 && !cleanRef.toUpperCase().startsWith("FAIL");
       return {

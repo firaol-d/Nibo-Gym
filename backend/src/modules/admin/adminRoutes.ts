@@ -12,11 +12,9 @@ import {
 } from "../ads/adService.js";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
 import { getUserAccessState, isAdminTelegramId } from "../users/userService.js";
+import { optionalSafeHttpUrl } from "../../utils/urlValidation.js";
 
-const optionalUrl = z.preprocess(
-  (v) => (typeof v === "string" ? v.trim() : v),
-  z.string().url().optional().or(z.literal(""))
-);
+const optionalUrl = optionalSafeHttpUrl;
 
 const createPromoSchema = z.object({
   code: z.string().trim().min(2).max(40),
