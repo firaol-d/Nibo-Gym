@@ -120,26 +120,40 @@ export const TodayView: React.FC<TodayViewProps> = ({
         </div>
       </div>
 
+      {/* Share Daily Snapshot Banner */}
+      <button
+        type="button"
+        onClick={() => {
+          triggerHaptic('light');
+          onOpenShare();
+        }}
+        className="w-full apple-glass-card rounded-2xl px-4 py-3 flex items-center justify-between apple-press border border-[#0071e3]/15"
+      >
+        <div className="flex items-center space-x-3 text-left">
+          <div className="w-9 h-9 rounded-xl bg-[#0071e3]/12 text-[#0071e3] dark:text-[#2997ff] flex items-center justify-center shrink-0">
+            <Share2 className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+              Share Daily Snapshot
+            </div>
+            <div className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6]">
+              Post your {analytics?.streakDays ?? 0}d streak &amp; daily goals card
+            </div>
+          </div>
+        </div>
+        <span className="px-3 py-1 rounded-full bg-[#0071e3] text-white text-[11px] font-bold shrink-0">
+          Share
+        </span>
+      </button>
+
       {/* Daily Calorie & Macro Ring Card */}
       <div className="apple-glass-card rounded-3xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <div className="flex items-center space-x-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] dark:text-[#a1a1a6]">
-                Today's Energy
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerHaptic('light');
-                  onOpenShare();
-                }}
-                className="px-2 py-0.5 rounded-full bg-[#0071e3]/10 text-[#0071e3] dark:text-[#2997ff] text-[10px] font-bold inline-flex items-center space-x-1 apple-press"
-              >
-                <Share2 className="w-2.5 h-2.5" />
-                <span>Share Card</span>
-              </button>
-            </div>
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] dark:text-[#a1a1a6]">
+              Today's Energy
+            </span>
             <h2 className="text-xl font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7]">
               {remainingCal >= 0 ? `${remainingCal} kcal left` : `${Math.abs(remainingCal)} kcal over`}
             </h2>

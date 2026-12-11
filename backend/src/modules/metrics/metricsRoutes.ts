@@ -1,8 +1,10 @@
 import { Router } from "express";
 import { InputFile } from "grammy";
 import { z } from "zod";
+import { env } from "../../config/env.js";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
 import type { MetricsService } from "./metricsService.js";
+import { saveTempSnapshot } from "./snapshotStore.js";
 
 const logWeightSchema = z.object({
   recordedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -86,6 +88,37 @@ export function createMetricsRouter(metricsService: MetricsService, getBotFn?: (
         }
       );
       res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.post("/host-snapshot", async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const parsed = shareSnapshotSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ success: false, error: "Invalid snapshot payload" });
+      }
+      const match = parsed.data.imageDataUrl.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
+      const format = match?.[1];
+      const base64Body = match?.[2];
+      if (!format || !base64Body) {
+        return res.status(400).json({ success: false, error: "Unsupported image format" });
+      }
+      const ext = format.toLowerCase() === "png" ? "png" : "jpg";
+      const mime = ext === "png" ? "image/png" : "image/jpeg";
+      const buf = Buffer.from(base64Body, "base64");
+      const id = saveTempSnapshot(buf, mime, ext);
+      const baseOrigin =
+        env.WEBAPP_URL?.startsWith("http")
+          ? env.WEBAPP_URL.replace(/\/+$/, "")
+          : `${req.protocol}://${req.get("host")}`;
+      res.json({
+        success: true,
+        id,
+        downloadUrl: `${baseOrigin}/api/snapshot/${id}`,
+      });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }

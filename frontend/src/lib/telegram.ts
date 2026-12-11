@@ -152,3 +152,48 @@ export function openTelegramInvoice(invoiceUrl: string, onPaid?: (status: string
     window.open(invoiceUrl, '_blank');
   }
 }
+
+export function isTelegramMiniApp(): boolean {
+  if (typeof window === 'undefined') return false;
+  const raw = (window as any).Telegram?.WebApp?.initData;
+  return Boolean(typeof raw === 'string' && raw.length > 10);
+}
+
+export function openExternalLink(url: string) {
+  const webApp = typeof window !== 'undefined' ? (window as any).Telegram?.WebApp : undefined;
+  if (webApp?.openLink) {
+    webApp.openLink(url);
+  } else {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+
+export function openTelegramDeepLink(url: string) {
+  const webApp = typeof window !== 'undefined' ? (window as any).Telegram?.WebApp : undefined;
+  if (webApp?.openTelegramLink && url.startsWith('https://t.me/')) {
+    webApp.openTelegramLink(url);
+  } else if (webApp?.openLink) {
+    webApp.openLink(url);
+  } else {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+
+export function downloadTelegramFile(
+  url: string,
+  fileName: string
+): Promise<boolean | null> {
+  const webApp = typeof window !== 'undefined' ? (window as any).Telegram?.WebApp : undefined;
+  if (typeof webApp?.downloadFile !== 'function') {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      webApp.downloadFile({ url, file_name: fileName }, (accepted: boolean) => {
+        resolve(Boolean(accepted));
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}

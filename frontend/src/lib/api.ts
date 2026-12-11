@@ -462,6 +462,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  hostSnapshot: (imageDataUrl: string) =>
+    request<{ success: boolean; id: string; downloadUrl: string }>('/api/metrics/host-snapshot', {
+      method: 'POST',
+      body: JSON.stringify({ imageDataUrl }),
+    }),
 
   // Pro & Premium Payments
   getProStatus: () => request<{ success: boolean } & ProStatusResponse>('/api/payments/status'),

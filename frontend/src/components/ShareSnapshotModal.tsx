@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
+  Camera,
   Check,
-  Copy,
   Download,
+  Instagram,
+  Link2,
   Loader2,
+  MessageCircle,
   Send,
-  Share2,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -16,12 +18,43 @@ import {
   type ShareCardData,
   type ShareCardTheme,
 } from '../lib/shareCard';
-import { triggerHaptic } from '../lib/telegram';
+import {
+  downloadTelegramFile,
+  isTelegramMiniApp,
+  openExternalLink,
+  openTelegramDeepLink,
+  triggerHaptic,
+} from '../lib/telegram';
 
 interface ShareSnapshotModalProps {
   open: boolean;
   onClose: () => void;
   data: ShareCardData;
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
@@ -31,14 +64,16 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
 }) => {
   const [cardTheme, setCardTheme] = useState<ShareCardTheme>('midnight');
   const [imageDataUrl, setImageDataUrl] = useState<string>('');
+  const [hostedUrl, setHostedUrl] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
-  const [sendingTelegram, setSendingTelegram] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setRendering(true);
+    setHostedUrl(null);
     setNotice(null);
     renderShareSnapshotDataUrl(data, cardTheme)
       .then((url) => setImageDataUrl(url))
@@ -58,53 +93,130 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
     `💪 Protein: ${Math.round(data.proteinG)}/${data.proteinTargetG}g · 💧 Water: ${data.waterMl}ml\n` +
     `🏋️ ${data.weeklyWorkouts} workouts this week · Tracked via @nibogymbot`;
 
-  const handleNativeShare = async () => {
-    if (!imageDataUrl) return;
-    triggerHaptic('medium');
+  const fileName = `nibogym-snapshot-${new Date().toISOString().slice(0, 10)}.png`;
+
+  const ensureHostedUrl = async (): Promise<string> => {
+    if (hostedUrl) return hostedUrl;
+    const res = await api.hostSnapshot(imageDataUrl);
+    setHostedUrl(res.downloadUrl);
+    return res.downloadUrl;
+  };
+
+  const triggerBrowserBlobDownload = async (): Promise<boolean> => {
+    const res = await fetch(imageDataUrl);
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+    return true;
+  };
+
+  const tryNativeFileShare = async (): Promise<boolean> => {
     try {
-      const file = await dataUrlToPngFile(
-        imageDataUrl,
-        `nibogym-progress-${new Date().toISOString().slice(0, 10)}.png`
-      );
+      const file = await dataUrlToPngFile(imageDataUrl, fileName);
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
           files: [file],
           title: 'My NiboGym Daily Snapshot',
           text: shareText,
         });
-        setNotice({ type: 'ok', text: 'Shared!' });
-        return;
+        return true;
       }
-      if (navigator.share) {
-        await navigator.share({ title: 'My NiboGym Daily Snapshot', text: shareText });
-        return;
-      }
-      handleDownload();
     } catch (err: any) {
-      if (err?.name !== 'AbortError') {
-        handleDownload();
+      if (err?.name === 'AbortError') return true;
+    }
+    return false;
+  };
+
+  const handleSave = async () => {
+    if (!imageDataUrl) return;
+    setBusyAction('save');
+    setNotice(null);
+    triggerHaptic('medium');
+    try {
+      if (isTelegramMiniApp()) {
+        const url = await ensureHostedUrl();
+        const tgSaved = await downloadTelegramFile(url, fileName);
+        if (tgSaved === true) {
+          triggerHaptic('success');
+          setNotice({ type: 'ok', text: 'Saved to your device Downloads!' });
+          return;
+        }
+        if (tgSaved === false) {
+          setNotice({ type: 'err', text: 'Download was cancelled.' });
+          return;
+        }
+
+        // Fallback on Telegram versions where downloadFile API isn't supported yet:
+        // Open real HTTPS download link in external browser AND send image to chat so user can Save to Gallery
+        openExternalLink(url);
+        await api.shareSnapshotToTelegram({ imageDataUrl, caption: shareText }).catch(() => {});
+        triggerHaptic('success');
+        setNotice({
+          type: 'ok',
+          text: 'Opened image download in browser & sent a copy to your Telegram chat!',
+        });
+        return;
       }
+
+      await triggerBrowserBlobDownload();
+      triggerHaptic('success');
+      setNotice({ type: 'ok', text: `Downloaded ${fileName} to your Downloads folder.` });
+    } catch (err: any) {
+      triggerHaptic('error');
+      setNotice({ type: 'err', text: err.message || 'Could not save snapshot.' });
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  const handleDownload = () => {
+  const handleShareViaSystemOrFallback = async (
+    platform: 'instagram' | 'snapchat' | 'whatsapp'
+  ) => {
     if (!imageDataUrl) return;
-    triggerHaptic('light');
-    const a = document.createElement('a');
-    a.href = imageDataUrl;
-    a.download = `nibogym-snapshot-${new Date().toISOString().slice(0, 10)}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setNotice({
-      type: 'ok',
-      text: 'Snapshot saved! Ready to post on Instagram, TikTok, WhatsApp, or Stories.',
-    });
+    setBusyAction(platform);
+    setNotice(null);
+    triggerHaptic('medium');
+    try {
+      const usedNative = await tryNativeFileShare();
+      if (usedNative) return;
+
+      if (platform === 'whatsapp') {
+        const url = await ensureHostedUrl().catch(() => '');
+        const waText = url ? `${shareText}\n\n🖼️ Snapshot: ${url}` : shareText;
+        openExternalLink(`https://wa.me/?text=${encodeURIComponent(waText)}`);
+        setNotice({ type: 'ok', text: 'Opened WhatsApp share with your snapshot link!' });
+        return;
+      }
+
+      // Instagram & Snapchat don't have web URL text-share intents, so save/host the image first
+      await handleSave();
+      const targetUrl =
+        platform === 'instagram'
+          ? 'https://www.instagram.com/'
+          : 'https://www.snapchat.com/';
+      openExternalLink(targetUrl);
+      setNotice({
+        type: 'ok',
+        text: `Snapshot ready — select it from your gallery/Downloads to post on ${
+          platform === 'instagram' ? 'Instagram' : 'Snapchat'
+        }!`,
+      });
+    } catch (err: any) {
+      setNotice({ type: 'err', text: err.message });
+    } finally {
+      setBusyAction(null);
+    }
   };
 
-  const handleSendToTelegram = async () => {
+  const handleShareTelegram = async () => {
     if (!imageDataUrl) return;
-    setSendingTelegram(true);
+    setBusyAction('telegram');
     setNotice(null);
     triggerHaptic('medium');
     try {
@@ -114,29 +226,34 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
         type: 'ok',
         text: 'Sent to your Telegram chat! Forward or post to Stories right from Telegram.',
       });
-    } catch (err: any) {
-      triggerHaptic('error');
-      setNotice({ type: 'err', text: err.message });
-    } finally {
-      setSendingTelegram(false);
-    }
-  };
-
-  const handleCopyCaption = async () => {
-    try {
-      await navigator.clipboard.writeText(shareText);
-      setCopied(true);
-      triggerHaptic('light');
-      setTimeout(() => setCopied(false), 1800);
     } catch {
-      // ignore clipboard errors
+      openTelegramDeepLink(
+        `https://t.me/share/url?url=${encodeURIComponent('https://t.me/nibogymbot')}&text=${encodeURIComponent(shareText)}`
+      );
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  const encodedText = encodeURIComponent(shareText);
-  const telegramShareUrl = `https://t.me/share/url?url=${encodeURIComponent('https://t.me/nibogymbot')}&text=${encodedText}`;
-  const whatsappUrl = `https://wa.me/?text=${encodedText}`;
-  const twitterUrl = `https://twitter.com/intent/tweet?text=${encodedText}`;
+  const handleCopyLink = async () => {
+    if (!imageDataUrl) return;
+    setBusyAction('copy');
+    setNotice(null);
+    try {
+      const url = await ensureHostedUrl().catch(() => 'https://t.me/nibogymbot');
+      const ok = await copyTextSafe(url);
+      if (ok) {
+        setCopied(true);
+        triggerHaptic('success');
+        setNotice({ type: 'ok', text: 'Snapshot image link copied!' });
+        setTimeout(() => setCopied(false), 2000);
+      } else {
+        setNotice({ type: 'err', text: 'Clipboard blocked. Use Telegram or Save instead.' });
+      }
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   return (
     <div
@@ -217,86 +334,83 @@ export const ShareSnapshotModal: React.FC<ShareSnapshotModalProps> = ({
           </div>
         )}
 
-        {/* Primary Share Actions */}
-        <div className="grid grid-cols-2 gap-2">
+        {/* 4 Social Platforms: Instagram, WhatsApp, Telegram, Snapchat */}
+        <div className="grid grid-cols-4 gap-2 text-[10px] font-bold">
           <button
             type="button"
-            disabled={!imageDataUrl}
-            onClick={handleNativeShare}
-            className="py-2.5 px-3 rounded-xl apple-button-primary text-xs font-bold flex items-center justify-center space-x-1.5 apple-press"
+            disabled={!imageDataUrl || Boolean(busyAction)}
+            onClick={() => handleShareViaSystemOrFallback('instagram')}
+            className="rounded-2xl py-2.5 px-1 bg-gradient-to-br from-fuchsia-500 via-rose-500 to-amber-500 text-white flex flex-col items-center justify-center space-y-1 apple-press shadow-xs disabled:opacity-60"
           >
-            <Share2 className="w-4 h-4" />
-            <span>Share Image</span>
+            <Instagram className="w-4 h-4" />
+            <span>Instagram</span>
           </button>
+
           <button
             type="button"
-            disabled={!imageDataUrl || sendingTelegram}
-            onClick={handleSendToTelegram}
-            className="py-2.5 px-3 rounded-xl bg-sky-500 text-white text-xs font-bold flex items-center justify-center space-x-1.5 apple-press disabled:opacity-60"
+            disabled={!imageDataUrl || Boolean(busyAction)}
+            onClick={() => handleShareViaSystemOrFallback('whatsapp')}
+            className="rounded-2xl py-2.5 px-1 bg-[#25D366] text-white flex flex-col items-center justify-center space-y-1 apple-press shadow-xs disabled:opacity-60"
           >
-            {sendingTelegram ? (
+            <MessageCircle className="w-4 h-4" />
+            <span>WhatsApp</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!imageDataUrl || Boolean(busyAction)}
+            onClick={handleShareTelegram}
+            className="rounded-2xl py-2.5 px-1 bg-[#229ED9] text-white flex flex-col items-center justify-center space-y-1 apple-press shadow-xs disabled:opacity-60"
+          >
+            {busyAction === 'telegram' ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
               <Send className="w-4 h-4" />
             )}
-            <span>Send to Telegram</span>
+            <span>Telegram</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!imageDataUrl || Boolean(busyAction)}
+            onClick={() => handleShareViaSystemOrFallback('snapchat')}
+            className="rounded-2xl py-2.5 px-1 bg-[#FFFC00] text-black flex flex-col items-center justify-center space-y-1 apple-press shadow-xs disabled:opacity-60"
+          >
+            <Camera className="w-4 h-4" />
+            <span>Snapchat</span>
           </button>
         </div>
 
-        {/* Secondary Social Links + Download + Copy */}
-        <div className="grid grid-cols-5 gap-1.5 text-[10px] font-semibold">
+        {/* Save & Copy Link */}
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={handleDownload}
-            className="apple-inset rounded-xl py-2 flex flex-col items-center justify-center space-y-1 text-[#1d1d1f] dark:text-[#f5f5f7] apple-press"
+            disabled={!imageDataUrl || Boolean(busyAction)}
+            onClick={handleSave}
+            className="py-2.5 px-3 rounded-xl apple-button-primary text-xs font-bold flex items-center justify-center space-x-1.5 apple-press disabled:opacity-60"
           >
-            <Download className="w-3.5 h-3.5 text-[#0071e3]" />
-            <span>Save</span>
+            {busyAction === 'save' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>Save Image</span>
           </button>
-          <a
-            href={whatsappUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="apple-inset rounded-xl py-2 flex flex-col items-center justify-center space-y-1 text-[#1d1d1f] dark:text-[#f5f5f7] apple-press"
-          >
-            <span className="text-sm leading-none">💬</span>
-            <span>WhatsApp</span>
-          </a>
-          <a
-            href={twitterUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="apple-inset rounded-xl py-2 flex flex-col items-center justify-center space-y-1 text-[#1d1d1f] dark:text-[#f5f5f7] apple-press"
-          >
-            <span className="text-sm leading-none">𝕏</span>
-            <span>X</span>
-          </a>
-          <a
-            href={telegramShareUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="apple-inset rounded-xl py-2 flex flex-col items-center justify-center space-y-1 text-[#1d1d1f] dark:text-[#f5f5f7] apple-press"
-          >
-            <span className="text-sm leading-none">✈️</span>
-            <span>Telegram</span>
-          </a>
+
           <button
             type="button"
-            onClick={handleCopyCaption}
-            className="apple-inset rounded-xl py-2 flex flex-col items-center justify-center space-y-1 text-[#1d1d1f] dark:text-[#f5f5f7] apple-press"
+            disabled={!imageDataUrl || Boolean(busyAction)}
+            onClick={handleCopyLink}
+            className="py-2.5 px-3 rounded-xl apple-inset text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] flex items-center justify-center space-x-1.5 apple-press disabled:opacity-60"
           >
             {copied ? (
-              <Check className="w-3.5 h-3.5 text-[#34c759]" />
+              <Check className="w-4 h-4 text-[#34c759]" />
             ) : (
-              <Copy className="w-3.5 h-3.5 text-[#6e6e73]" />
+              <Link2 className="w-4 h-4 text-[#0071e3]" />
             )}
-            <span>{copied ? 'Copied' : 'Caption'}</span>
+            <span>{copied ? 'Link Copied' : 'Copy Link'}</span>
           </button>
         </div>
-
-        <p className="text-[10px] text-center text-[#86868b]">
-          For Instagram Stories, TikTok, or Facebook: tap <b>Share Image</b> or <b>Save</b>, then select from gallery.
-        </p>
       </div>
     </div>
   );

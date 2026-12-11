@@ -13,6 +13,7 @@ import { verifyTelegramAuth } from "./modules/auth/telegramAuth.js";
 import { configureBotDependencies, getBot, hasRealBotToken, shouldUseWebhook } from "./modules/bot/bot.js";
 import { createMetricsRouter } from "./modules/metrics/metricsRoutes.js";
 import { MetricsService } from "./modules/metrics/metricsService.js";
+import { getTempSnapshot } from "./modules/metrics/snapshotStore.js";
 import { createNutritionRouter } from "./modules/nutrition/nutritionRoutes.js";
 import { NutritionService } from "./modules/nutrition/nutritionService.js";
 import { createPaymentRouter } from "./modules/payments/paymentRoutes.js";
@@ -82,6 +83,20 @@ export function createApp(options: AppOptions = {}) {
   }
 
   const requireActiveAccess = createRequireActiveAccess(userService);
+
+  app.get("/api/snapshot/:id", (req, res) => {
+    const item = getTempSnapshot(String(req.params.id || ""));
+    if (!item) {
+      return res.status(404).send("Snapshot expired or not found");
+    }
+    res.setHeader("Content-Type", item.mime);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="nibogym-snapshot.${item.ext}"`
+    );
+    res.setHeader("Cache-Control", "no-store");
+    res.send(item.buf);
+  });
 
   app.use("/api/users", createUserRouter(userService));
   app.use("/api/workouts", verifyTelegramAuth, requireActiveAccess, createWorkoutRouter(workoutService));
