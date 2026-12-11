@@ -321,6 +321,7 @@ export interface CommunityFoodItem {
   proteinG: number;
   carbsG: number;
   fatG: number;
+  source?: 'Custom Food' | 'Quick Add' | 'Admin';
   status: 'Pending Review' | 'Approved' | 'Rejected';
   createdAt: string;
 }

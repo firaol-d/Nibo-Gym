@@ -102,6 +102,53 @@ export class NutritionService {
     return { mealType: parsed.mealType, logged, unmatched: parsed.unmatched };
   }
 
+  private async recordCommunityReference(entry: {
+    name: string;
+    brand?: string | undefined;
+    submittedByName: string;
+    submittedByTelegramId: number;
+    servingSize: number;
+    servingUnit: string;
+    calories: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+    source: "Custom Food" | "Quick Add";
+  }) {
+    try {
+      const existingRefs = await this.store.listCommunityFoods();
+      const duplicate = existingRefs.find(
+        (cf) =>
+          cf.name.trim().toLowerCase() === entry.name.trim().toLowerCase() &&
+          cf.calories === entry.calories &&
+          cf.proteinG === entry.proteinG &&
+          cf.carbsG === entry.carbsG &&
+          cf.fatG === entry.fatG &&
+          (cf.status === "Approved" || cf.submittedByTelegramId === entry.submittedByTelegramId)
+      );
+      if (!duplicate) {
+        await this.store.upsertCommunityFood({
+          id: `cf_${crypto.randomUUID().slice(0, 8)}`,
+          name: entry.name.trim(),
+          brand: entry.brand,
+          submittedByName: entry.submittedByName,
+          submittedByTelegramId: entry.submittedByTelegramId,
+          servingSize: entry.servingSize,
+          servingUnit: entry.servingUnit,
+          calories: entry.calories,
+          proteinG: entry.proteinG,
+          carbsG: entry.carbsG,
+          fatG: entry.fatG,
+          source: entry.source,
+          status: "Pending Review",
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } catch {
+      // Never block user's personal food creation/logging if reference log fails
+    }
+  }
+
   async createCustomFood(
     telegramId: number,
     input: {
@@ -131,35 +178,19 @@ export class NutritionService {
     };
     const saved = await this.store.createFood(food);
 
-    // Log into global Custom Foods Reference database in Notion for admin review & future reference
-    try {
-      const existingRefs = await this.store.listCommunityFoods();
-      const duplicate = existingRefs.find(
-        (cf) =>
-          cf.name.trim().toLowerCase() === saved.name.toLowerCase() &&
-          cf.calories === saved.calories &&
-          (cf.status === "Approved" || cf.submittedByTelegramId === telegramId)
-      );
-      if (!duplicate) {
-        await this.store.upsertCommunityFood({
-          id: `cf_${crypto.randomUUID().slice(0, 8)}`,
-          name: saved.name,
-          brand: saved.brand,
-          submittedByName: input.submittedByName?.trim() || `User ${telegramId}`,
-          submittedByTelegramId: telegramId,
-          servingSize: saved.servingSize,
-          servingUnit: saved.servingUnit,
-          calories: saved.calories,
-          proteinG: saved.proteinG,
-          carbsG: saved.carbsG,
-          fatG: saved.fatG,
-          status: "Pending Review",
-          createdAt: new Date().toISOString(),
-        });
-      }
-    } catch {
-      // Never block user's personal custom food creation if reference log fails
-    }
+    await this.recordCommunityReference({
+      name: saved.name,
+      brand: saved.brand,
+      submittedByName: input.submittedByName?.trim() || `User ${telegramId}`,
+      submittedByTelegramId: telegramId,
+      servingSize: saved.servingSize,
+      servingUnit: saved.servingUnit,
+      calories: saved.calories,
+      proteinG: saved.proteinG,
+      carbsG: saved.carbsG,
+      fatG: saved.fatG,
+      source: "Custom Food",
+    });
 
     return saved;
   }
@@ -323,7 +354,30 @@ export class NutritionService {
       createdAt: new Date().toISOString(),
     };
 
-    return this.store.createNutritionLog(log);
+    const savedLog = await this.store.createNutritionLog(log);
+
+    // Also capture named Quick Add entries with macros into Custom Foods Reference for data collection
+    if (
+      !input.foodId &&
+      log.name.toLowerCase() !== "quick calorie entry" &&
+      log.servingLabel.toLowerCase() === "quick add" &&
+      log.calories > 0
+    ) {
+      await this.recordCommunityReference({
+        name: log.name,
+        submittedByName: `${profile.firstName}${profile.lastName ? ` ${profile.lastName}` : ""}`.trim(),
+        submittedByTelegramId: tgUser.id,
+        servingSize: 1,
+        servingUnit: "serving",
+        calories: log.calories,
+        proteinG: log.proteinG,
+        carbsG: log.carbsG,
+        fatG: log.fatG,
+        source: "Quick Add",
+      });
+    }
+
+    return savedLog;
   }
 
   async deleteFoodEntry(telegramId: number, logId: string): Promise<boolean> {

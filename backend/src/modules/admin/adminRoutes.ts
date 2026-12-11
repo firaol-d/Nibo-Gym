@@ -353,6 +353,7 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
         proteinG: Math.round(d.proteinG * 10) / 10,
         carbsG: Math.round(d.carbsG * 10) / 10,
         fatG: Math.round(d.fatG * 10) / 10,
+        source: "Admin",
         status: "Approved",
         createdAt: new Date().toISOString(),
       };

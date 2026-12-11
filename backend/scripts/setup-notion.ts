@@ -356,6 +356,15 @@ async function run() {
     "Protein (g)": { number: { format: "number" } },
     "Carbs (g)": { number: { format: "number" } },
     "Fat (g)": { number: { format: "number" } },
+    Source: {
+      select: {
+        options: [
+          { name: "Custom Food", color: "blue" },
+          { name: "Quick Add", color: "purple" },
+          { name: "Admin", color: "green" },
+        ],
+      },
+    },
     Status: {
       select: {
         options: [

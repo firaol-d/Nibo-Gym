@@ -228,6 +228,7 @@ export interface AdCampaign {
 }
 
 export type CommunityFoodStatus = "Pending Review" | "Approved" | "Rejected";
+export type CommunityFoodSource = "Custom Food" | "Quick Add" | "Admin";
 
 export interface CommunityFoodSubmission {
   id: string;
@@ -241,6 +242,7 @@ export interface CommunityFoodSubmission {
   proteinG: number;
   carbsG: number;
   fatG: number;
+  source?: CommunityFoodSource | undefined;
   status: CommunityFoodStatus;
   createdAt: string;
 }

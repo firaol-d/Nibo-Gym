@@ -3,6 +3,7 @@ import { ResilientNotionClient } from "../../modules/notion/notionClient.js";
 import type {
   AdCampaign,
   BodyMetric,
+  CommunityFoodSource,
   CommunityFoodStatus,
   CommunityFoodSubmission,
   DailyTargetSnapshot,
@@ -1160,6 +1161,7 @@ export class NotionStore implements NiboStore {
       proteinG: getNum(p["Protein (g)"], 0),
       carbsG: getNum(p["Carbs (g)"], 0),
       fatG: getNum(p["Fat (g)"], 0),
+      source: (getSelect(p["Source"], "Custom Food") as CommunityFoodSource) || "Custom Food",
       status: (getSelect(p["Status"], "Pending Review") as CommunityFoodStatus) || "Pending Review",
       createdAt: getDate(p["Created At"]) || page.created_time || new Date().toISOString(),
     };
@@ -1208,6 +1210,7 @@ export class NotionStore implements NiboStore {
       "Protein (g)": { number: food.proteinG },
       "Carbs (g)": { number: food.carbsG },
       "Fat (g)": { number: food.fatG },
+      Source: { select: { name: food.source || "Custom Food" } },
       Status: { select: { name: food.status } },
       "Created At": { date: { start: food.createdAt } },
     };

@@ -140,5 +140,31 @@ describe("Community Custom Foods Reference Database & Admin Approval", () => {
     });
     const listBDirectBody = (await listBDirect.json()) as any;
     expect(listBDirectBody.foods.some((f: any) => f.name === "Special Teff Porridge")).toBe(true);
+
+    // Quick Add named food also logs into Custom Foods Reference (Pending Review) even when unapproved
+    const quickRes = await fetch(`${baseUrl}/api/nutrition/logs`, {
+      method: "POST",
+      headers: { Authorization: authFor(userBId, "Dawit"), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mealType: "lunch",
+        name: "Bole Tibs Plate",
+        servings: 1,
+        servingLabel: "Quick Add",
+        calories: 560,
+        proteinG: 42,
+        carbsG: 18,
+        fatG: 34,
+      }),
+    });
+    expect(quickRes.status).toBe(201);
+
+    const adminAfterQuick = await fetch(`${baseUrl}/api/admin/foods`, {
+      headers: { Authorization: authFor(adminId, "Admin") },
+    });
+    const quickBody = (await adminAfterQuick.json()) as any;
+    const tibsEntry = quickBody.communityFoods.find((f: any) => f.name === "Bole Tibs Plate");
+    expect(tibsEntry).toBeDefined();
+    expect(tibsEntry.source).toBe("Quick Add");
+    expect(tibsEntry.status).toBe("Pending Review");
   });
 });

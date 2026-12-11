@@ -857,7 +857,8 @@ export const AdminView: React.FC = () => {
                 </div>
                 <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6] mt-0.5">
                   {cf.servingSize} {cf.servingUnit} · {cf.calories} kcal · P {cf.proteinG}g · C{' '}
-                  {cf.carbsG}g · F {cf.fatG}g · by {cf.submittedByName}
+                  {cf.carbsG}g · F {cf.fatG}g · {cf.source || 'Custom Food'} · by{' '}
+                  {cf.submittedByName}
                 </div>
               </div>
               <div className="flex items-center space-x-1 shrink-0">
