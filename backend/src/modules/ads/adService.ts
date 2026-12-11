@@ -1,7 +1,7 @@
 import { InputFile } from "grammy";
 import type { NiboStore } from "../../services/datastore/types.js";
 import type { AdCampaign, PromoCode } from "../../types/domain.js";
-import { isAdminTelegramId, isUserPremiumActive } from "../users/userService.js";
+import { isUserPremiumActive } from "../users/userService.js";
 
 const EAT_OFFSET_MS = 3 * 60 * 60 * 1000; // East African Time (UTC+3, Africa/Addis_Ababa)
 
@@ -193,7 +193,8 @@ export class AdService {
     }
 
     for (const user of users) {
-      if (isUserPremiumActive(user) || isAdminTelegramId(user.telegramId)) {
+      // Only skip active Premium (Ad-Free) subscribers; Admins receive broadcasts too unless on Premium
+      if (isUserPremiumActive(user)) {
         skippedPremiumCount++;
         continue;
       }
