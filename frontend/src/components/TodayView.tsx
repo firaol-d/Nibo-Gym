@@ -7,6 +7,7 @@ import {
   Plus,
   RotateCcw,
   Scale,
+  Share2,
   Sparkles,
   Utensils,
   Zap,
@@ -24,6 +25,7 @@ interface TodayViewProps {
   onAddWater: (ml: number) => Promise<void>;
   onLogWeight: (kg: number) => Promise<void>;
   onOpenPro: () => void;
+  onOpenShare: () => void;
 }
 
 export const TodayView: React.FC<TodayViewProps> = ({
@@ -35,6 +37,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onAddWater,
   onLogWeight,
   onOpenPro,
+  onOpenShare,
 }) => {
   const [weightInput, setWeightInput] = useState(
     String(toDisplayWeight(profile.currentWeightKg, profile.units))
@@ -121,9 +124,22 @@ export const TodayView: React.FC<TodayViewProps> = ({
       <div className="apple-glass-card rounded-3xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] dark:text-[#a1a1a6]">
-              Today's Energy
-            </span>
+            <div className="flex items-center space-x-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] dark:text-[#a1a1a6]">
+                Today's Energy
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onOpenShare();
+                }}
+                className="px-2 py-0.5 rounded-full bg-[#0071e3]/10 text-[#0071e3] dark:text-[#2997ff] text-[10px] font-bold inline-flex items-center space-x-1 apple-press"
+              >
+                <Share2 className="w-2.5 h-2.5" />
+                <span>Share Card</span>
+              </button>
+            </div>
             <h2 className="text-xl font-bold tracking-tight text-[#1d1d1f] dark:text-[#f5f5f7]">
               {remainingCal >= 0 ? `${remainingCal} kcal left` : `${Math.abs(remainingCal)} kcal over`}
             </h2>

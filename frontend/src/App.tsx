@@ -6,6 +6,7 @@ import { Header } from './components/Header';
 import { Navigation, type TabType } from './components/Navigation';
 import { ProgressView } from './components/ProgressView';
 import { ProUpgradeModal } from './components/ProUpgradeModal';
+import { ShareSnapshotModal } from './components/ShareSnapshotModal';
 import { TodayView } from './components/TodayView';
 import { TrainView, type ActiveWorkoutState } from './components/TrainView';
 import {
@@ -33,6 +34,7 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<TabType>('today');
   const [showProModal, setShowProModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -302,6 +304,7 @@ export function App() {
                   await refreshDashboard();
                 }}
                 onOpenPro={() => setShowProModal(true)}
+                onOpenShare={() => setShowShareModal(true)}
               />
             )}
 
@@ -328,6 +331,7 @@ export function App() {
                   refreshDashboard();
                 }}
                 onOpenPro={() => setShowProModal(true)}
+                onOpenShare={() => setShowShareModal(true)}
               />
             )}
 
@@ -353,6 +357,35 @@ export function App() {
           refreshDashboard();
         }}
       />
+
+      {profile && (
+        <ShareSnapshotModal
+          open={showShareModal}
+          onClose={() => setShowShareModal(false)}
+          data={{
+            athleteName: `${profile.firstName}${profile.lastName ? ` ${profile.lastName}` : ''}`,
+            tierLabel: access?.effectiveTier ?? (isPro ? 'pro' : 'trial'),
+            dateLabel: new Date().toLocaleDateString('en-US', {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+            }),
+            streakDays: analytics?.streakDays ?? 0,
+            weeklyWorkouts: analytics?.weeklyWorkouts ?? 0,
+            weeklyVolumeKg: analytics?.weeklyVolumeKg ?? 0,
+            caloriesConsumed: nutrition?.consumed.calories ?? 0,
+            caloriesTarget: nutrition?.targets.calories ?? profile.calorieTarget,
+            proteinG: nutrition?.consumed.proteinG ?? 0,
+            proteinTargetG: nutrition?.targets.proteinG ?? profile.proteinTargetG,
+            carbsG: nutrition?.consumed.carbsG ?? 0,
+            carbsTargetG: nutrition?.targets.carbsG ?? profile.carbsTargetG,
+            fatG: nutrition?.consumed.fatG ?? 0,
+            fatTargetG: nutrition?.targets.fatG ?? profile.fatTargetG,
+            waterMl: nutrition?.consumed.waterMl ?? 0,
+            waterTargetMl: nutrition?.targets.waterMl ?? profile.waterTargetMl,
+          }}
+        />
+      )}
     </div>
   );
 }

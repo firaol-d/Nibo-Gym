@@ -32,6 +32,7 @@ export interface UserProfile {
   activeDiscountPct?: number | undefined;
   activePromoCode?: string | undefined;
   redeemedPromos?: string[] | undefined;
+  lastMissedReminderDate?: string | undefined;
   createdAt: string;
   updatedAt: string;
 }

@@ -9,7 +9,7 @@ import {
 } from "./modules/bot/bot.js";
 import { startScheduler } from "./modules/cron/scheduler.js";
 
-const { app, store, nutritionService, adService, bot } = createApp();
+const { app, store, nutritionService, adService, reminderService, bot } = createApp();
 
 const server = app.listen(env.PORT, () => {
   console.log(`⚡ NiboGym backend listening on port ${env.PORT} (${env.NODE_ENV}, store=${store.kind})`);
@@ -80,7 +80,7 @@ if (env.NODE_ENV !== "test" && hasRealBotToken()) {
       });
   }
 
-  startScheduler({ store, nutritionService, adService, bot });
+  startScheduler({ store, nutritionService, adService, reminderService, bot });
   console.log("⏰ Daily evening NiboGym check-in & Notion ad schedulers registered");
 } else if (env.NODE_ENV !== "test") {
   console.log("ℹ️ TELEGRAM_BOT_TOKEN not set yet — running API server without Telegram bot polling.");

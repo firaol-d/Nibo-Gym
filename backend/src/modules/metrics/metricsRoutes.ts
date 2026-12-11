@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { InputFile } from "grammy";
 import { z } from "zod";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
 import type { MetricsService } from "./metricsService.js";
@@ -11,7 +12,12 @@ const logWeightSchema = z.object({
   notes: z.string().max(240).optional(),
 });
 
-export function createMetricsRouter(metricsService: MetricsService) {
+const shareSnapshotSchema = z.object({
+  imageDataUrl: z.string().min(50).max(5_000_000),
+  caption: z.string().max(1000).optional(),
+});
+
+export function createMetricsRouter(metricsService: MetricsService, getBotFn?: () => any) {
   const router = Router();
   router.use(verifyTelegramAuth);
 
@@ -45,6 +51,41 @@ export function createMetricsRouter(metricsService: MetricsService) {
       const days = Math.min(90, Math.max(7, parseInt(String(req.query.days || "30"), 10) || 30));
       const analytics = await metricsService.getAnalytics(req.telegramUser, days);
       res.json({ success: true, ...analytics });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.post("/share-snapshot", async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const parsed = shareSnapshotSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ success: false, error: "Invalid snapshot payload" });
+      }
+      const match = parsed.data.imageDataUrl.match(/^data:image\/(png|jpeg|jpg);base64,(.+)$/i);
+      const format = match?.[1];
+      const base64Body = match?.[2];
+      if (!format || !base64Body) {
+        return res.status(400).json({ success: false, error: "Unsupported image format" });
+      }
+      const bot = getBotFn?.();
+      if (!bot?.api?.sendPhoto) {
+        return res.status(503).json({
+          success: false,
+          error: "Telegram Bot is not active on this server.",
+        });
+      }
+      const ext = format.toLowerCase() === "png" ? "png" : "jpg";
+      const buf = Buffer.from(base64Body, "base64");
+      await bot.api.sendPhoto(
+        req.telegramUser.id,
+        new InputFile(buf, `nibogym-snapshot.${ext}`),
+        {
+          caption: parsed.data.caption || "🔥 My NiboGym Daily Progress",
+        }
+      );
+      res.json({ success: true });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }

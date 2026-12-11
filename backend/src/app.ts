@@ -20,6 +20,7 @@ import { PaymentService } from "./modules/payments/paymentService.js";
 import { createUserRouter } from "./modules/users/userRoutes.js";
 import { UserService } from "./modules/users/userService.js";
 import { createWorkoutRouter } from "./modules/workouts/workoutRoutes.js";
+import { WorkoutReminderService } from "./modules/workouts/reminderService.js";
 import { WorkoutService } from "./modules/workouts/workoutService.js";
 import { getDataStore, type NiboStore } from "./services/datastore/index.js";
 
@@ -34,7 +35,7 @@ export interface AppOptions {
 export function createApp(options: AppOptions = {}) {
   const app = express();
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: "6mb" }));
 
   const store = options.store || getDataStore();
   const userService = new UserService(store);
@@ -43,6 +44,7 @@ export function createApp(options: AppOptions = {}) {
   const metricsService = new MetricsService(store, userService);
   const paymentService = new PaymentService(store, userService, options.bot);
   const adService = new AdService(store, options.bot);
+  const reminderService = new WorkoutReminderService(store, options.bot);
 
   configureBotDependencies({
     userService,
@@ -55,6 +57,7 @@ export function createApp(options: AppOptions = {}) {
   const bot = options.bot || getBot();
   paymentService.setBot(bot);
   adService.setBot(bot);
+  reminderService.setBot(bot);
 
   app.get("/health", (_req, res) => {
     res.json({
@@ -83,7 +86,7 @@ export function createApp(options: AppOptions = {}) {
   app.use("/api/users", createUserRouter(userService));
   app.use("/api/workouts", verifyTelegramAuth, requireActiveAccess, createWorkoutRouter(workoutService));
   app.use("/api/nutrition", verifyTelegramAuth, requireActiveAccess, createNutritionRouter(nutritionService));
-  app.use("/api/metrics", verifyTelegramAuth, requireActiveAccess, createMetricsRouter(metricsService));
+  app.use("/api/metrics", verifyTelegramAuth, requireActiveAccess, createMetricsRouter(metricsService, () => bot));
   app.use("/api/payments", createPaymentRouter(paymentService));
   app.use("/api/ads", createAdRouter(adService, userService));
   app.use("/api/admin", createAdminRouter(store, adService));
@@ -106,6 +109,7 @@ export function createApp(options: AppOptions = {}) {
     metricsService,
     paymentService,
     adService,
+    reminderService,
     bot,
   };
 }

@@ -6,6 +6,7 @@ import {
   Crown,
   RefreshCw,
   Scale,
+  Share2,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ interface ProgressViewProps {
   isPro: boolean;
   onProfileUpdated: (profile: UserProfile, isPro: boolean) => void;
   onOpenPro: () => void;
+  onOpenShare: () => void;
 }
 
 export const ProgressView: React.FC<ProgressViewProps> = ({
@@ -33,6 +35,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   isPro,
   onProfileUpdated,
   onOpenPro,
+  onOpenShare,
 }) => {
   const [subTab, setSubTab] = useState<'analytics' | 'body' | 'profile'>('analytics');
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
@@ -259,10 +262,23 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
       {subTab === 'analytics' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
-              Performance & Trends
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                Performance & Trends
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onOpenShare();
+                }}
+                className="px-2 py-0.5 rounded-full bg-[#0071e3]/10 text-[#0071e3] dark:text-[#2997ff] text-[10px] font-bold inline-flex items-center space-x-1 apple-press"
+              >
+                <Share2 className="w-2.5 h-2.5" />
+                <span>Share</span>
+              </button>
+            </div>
             <div className="flex items-center space-x-1">
               {[14, 30, 90].map((d) => {
                 const locked = d > 14 && !isPro;

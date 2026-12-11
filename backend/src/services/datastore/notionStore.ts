@@ -165,6 +165,8 @@ export class NotionStore implements NiboStore {
       activeDiscountPct: typeof extra.activeDiscountPct === "number" ? extra.activeDiscountPct : undefined,
       activePromoCode: typeof extra.activePromoCode === "string" ? extra.activePromoCode : undefined,
       redeemedPromos: Array.isArray(extra.redeemedPromos) ? extra.redeemedPromos : undefined,
+      lastMissedReminderDate:
+        typeof extra.lastMissedReminderDate === "string" ? extra.lastMissedReminderDate : undefined,
       createdAt: page.created_time || new Date().toISOString(),
       updatedAt: page.last_edited_time || new Date().toISOString(),
     };
@@ -217,6 +219,7 @@ export class NotionStore implements NiboStore {
             activeDiscountPct: profile.activeDiscountPct ?? null,
             activePromoCode: profile.activePromoCode ?? null,
             redeemedPromos: profile.redeemedPromos ?? null,
+            lastMissedReminderDate: profile.lastMissedReminderDate ?? null,
           })
         ),
       },

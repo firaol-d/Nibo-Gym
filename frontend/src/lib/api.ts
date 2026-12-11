@@ -457,6 +457,11 @@ export const api = {
     request<{ success: boolean }>(`/api/metrics/weight/${id}`, { method: 'DELETE' }),
   getAnalytics: (days = 30) =>
     request<{ success: boolean } & AnalyticsResponse>(`/api/metrics/analytics?days=${days}`),
+  shareSnapshotToTelegram: (data: { imageDataUrl: string; caption?: string }) =>
+    request<{ success: boolean }>('/api/metrics/share-snapshot', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
 
   // Pro & Premium Payments
   getProStatus: () => request<{ success: boolean } & ProStatusResponse>('/api/payments/status'),
