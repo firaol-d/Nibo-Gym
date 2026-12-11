@@ -30,16 +30,16 @@ export const BOT_SHORT_DESCRIPTION =
   "NiboGym: Track gym workouts, progressive overload, calories, macros & body progress — synced with Notion.";
 
 export const BOT_DESCRIPTION =
-  "🏋️ Welcome to NiboGym — your all-in-one Gym, Calorie & Progress Coach!\n\n" +
-  "How to get started:\n" +
-  "1. Tap START below and share your phone number.\n" +
-  "2. Open the 🏋️ NiboGym Mini App & set your goals under Progress → Goals.\n" +
-  "3. Log sets with auto rest timer & PR tracking under Train.\n" +
-  "4. Track meals, barcodes & water under Fuel.\n\n" +
-  "Quick Chat Commands:\n" +
+  "🏋️ Welcome to NiboGym — your Gym, Calorie & Progress Coach!\n\n" +
+  "How to start:\n" +
+  "1. Tap START & share your phone number.\n" +
+  "2. Open NiboGym Mini App & set goals in Progress → Goals.\n" +
+  "3. Log sets, rest timer & PRs in Train.\n" +
+  "4. Track meals & water in Fuel.\n\n" +
+  "Commands:\n" +
   "• /today — Calories, macros & water\n" +
-  "• /eat 2 eggs and 1 banana — Log food by text\n" +
-  "• /logweight 75.5 — Log morning weight\n" +
+  "• /eat 2 eggs and 1 banana — Log food\n" +
+  "• /logweight 75.5 — Log weight\n" +
   "• /export — Weekly report + PDF (Pro)\n" +
   "• /pro — Upgrade";
 
