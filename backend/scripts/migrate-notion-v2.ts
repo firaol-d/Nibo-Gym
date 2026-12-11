@@ -96,14 +96,16 @@ async function run() {
             ],
           },
         },
+        "Promo Code": { rich_text: {} },
       },
     });
-    console.log("✅ Updated NiboGym · Pro Payments schema (added 'verify_et' & 'Plan')");
+    console.log("✅ Updated NiboGym · Pro Payments schema (added 'verify_et', 'Plan', 'Promo Code')");
   }
 
   const updates: Record<string, string> = {};
 
-  if (!extractNotionId(process.env.NOTION_PROMOS_DB_ID)) {
+  const promosDbId = extractNotionId(process.env.NOTION_PROMOS_DB_ID);
+  if (!promosDbId) {
     const promosDb: any = await notion.databases.create({
       parent: { type: "page_id", page_id: parentPageId! },
       title: [{ type: "text", text: { content: "NiboGym · Promo Codes" } }],
@@ -130,6 +132,11 @@ async function run() {
           },
           "Max Uses": { number: { format: "number" } },
           "Current Uses": { number: { format: "number" } },
+          Promoter: { rich_text: {} },
+          "Payout Rate (ETB)": { number: { format: "number" } },
+          "Paid Conversions": { number: { format: "number" } },
+          "Total Owed (ETB)": { number: { format: "number" } },
+          "Used By": { rich_text: {} },
           "Expires At": { date: {} },
           Active: { checkbox: {} },
           Notes: { rich_text: {} },
@@ -140,7 +147,18 @@ async function run() {
     updates.NOTION_PROMOS_DB_ID = promosDb.id;
     console.log(`✅ Created NiboGym · Promo Codes (${promosDb.id})`);
   } else {
-    console.log("ℹ️ NOTION_PROMOS_DB_ID already set, skipping creation.");
+    const promosDsId = await getDataSourceId(promosDbId);
+    await notion.dataSources.update({
+      data_source_id: promosDsId,
+      properties: {
+        Promoter: { rich_text: {} },
+        "Payout Rate (ETB)": { number: { format: "number" } },
+        "Paid Conversions": { number: { format: "number" } },
+        "Total Owed (ETB)": { number: { format: "number" } },
+        "Used By": { rich_text: {} },
+      },
+    });
+    console.log("✅ Updated NiboGym · Promo Codes schema with promoter & payout tracking columns");
   }
 
   const adsDbId = extractNotionId(process.env.NOTION_ADS_DB_ID);
@@ -151,6 +169,7 @@ async function run() {
       initial_data_source: {
         properties: {
           "Campaign Title": { title: {} },
+          Sponsor: { rich_text: {} },
           "Ad Text": { rich_text: {} },
           "Image URL": { url: {} },
           "CTA URL": { url: {} },
@@ -171,9 +190,12 @@ async function run() {
                 { name: "Active", color: "green" },
                 { name: "Paused", color: "gray" },
                 { name: "Sent", color: "blue" },
+                { name: "Archived", color: "brown" },
               ],
             },
           },
+          Showcase: { checkbox: {} },
+          "Broadcasts Sent": { number: { format: "number" } },
           "Start Date": { date: {} },
           "Duration Days": { number: { format: "number" } },
           "Times Per Day": { number: { format: "number" } },
@@ -191,13 +213,27 @@ async function run() {
     await notion.dataSources.update({
       data_source_id: adsDsId,
       properties: {
+        Sponsor: { rich_text: {} },
+        Showcase: { checkbox: {} },
+        "Broadcasts Sent": { number: { format: "number" } },
+        Status: {
+          select: {
+            options: [
+              { name: "Scheduled", color: "yellow" },
+              { name: "Active", color: "green" },
+              { name: "Paused", color: "gray" },
+              { name: "Sent", color: "blue" },
+              { name: "Archived", color: "brown" },
+            ],
+          },
+        },
         "Start Date": { date: {} },
         "Duration Days": { number: { format: "number" } },
         "Times Per Day": { number: { format: "number" } },
         "Schedule JSON": { rich_text: {} },
       },
     });
-    console.log("✅ Updated NiboGym · Ads & Sponsors schema with EAT schedule properties");
+    console.log("✅ Updated NiboGym · Ads & Sponsors schema with Sponsor, Showcase & Broadcasts Sent");
   }
 
   const customFoodsDbId = extractNotionId(process.env.NOTION_CUSTOM_FOODS_DB_ID);

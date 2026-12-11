@@ -22,6 +22,7 @@ export const BOT_COMMANDS = [
   { command: "today", description: "Today's calories, macros & water" },
   { command: "eat", description: "Quick log food (e.g. /eat 2 eggs and 50g oats)" },
   { command: "logweight", description: "Quick log morning weight (e.g. /logweight 75.4)" },
+  { command: "promo", description: "Apply a promoter / referral promo code" },
   { command: "pro", description: "Upgrade to NiboGym Pro" },
   { command: "export", description: "Export weekly summary + PDF report (Pro)" },
 ];
@@ -163,10 +164,26 @@ export function createBot(options: BotDependencies = {}): Bot {
     if (!ctx.from) return;
     const tgUser = buildTgUser(ctx.from);
     const fullName = `${tgUser.firstName} ${tgUser.lastName || ""}`.trim();
+    const startParam = (typeof ctx.match === "string" ? ctx.match : "").trim().toUpperCase();
 
-    const profile = deps.userService
+    let profile = deps.userService
       ? await deps.userService.getOrCreateUser(tgUser).catch(() => null)
       : null;
+
+    let promoNote: string | null = null;
+    if (startParam && deps.paymentService && /^[A-Z0-9_-]{2,40}$/.test(startParam)) {
+      try {
+        const res = await deps.paymentService.redeemPromoCode(tgUser, startParam);
+        promoNote = `🎟️ *Promo ${startParam} applied!* ${res.message}`;
+        if (res.profile) profile = res.profile;
+      } catch (err: any) {
+        // Ignore already-redeemed silently on repeat /start; show note only if helpful
+        const errMsg = String(err?.message || "");
+        if (!errMsg.toLowerCase().includes("already redeemed")) {
+          promoNote = `ℹ️ Promo \`${startParam}\`: ${errMsg}`;
+        }
+      }
+    }
 
     if (profile && !profile.phone) {
       const contactKeyboard = new Keyboard()
@@ -177,10 +194,15 @@ export function createBot(options: BotDependencies = {}): Bot {
       await replySafe(
         ctx,
         `👋 *Welcome to NiboGym, ${fullName}!*\n\n` +
+          (promoNote ? `${promoNote}\n\n` : "") +
           `Before we begin, please tap *📱 Share My Phone Number* below (or type your phone number) to complete your athlete profile.`,
         { reply_markup: contactKeyboard }
       );
       return;
+    }
+
+    if (promoNote) {
+      await replySafe(ctx, promoNote);
     }
 
     if (profile) {
@@ -289,6 +311,20 @@ export function createBot(options: BotDependencies = {}): Bot {
     }
     const metric = await deps.metricsService.logWeight(buildTgUser(ctx.from), { weightKg: kg });
     await replySafe(ctx, `⚖️ Logged *${metric.weightKg} kg* for ${metric.recordedDate}.`);
+  });
+
+  bot.command("promo", async (ctx) => {
+    if (!ctx.from || !deps.paymentService) return;
+    const code = (typeof ctx.match === "string" ? ctx.match : "").trim();
+    if (!code) {
+      return replySafe(ctx, "Usage: `/promo CODE` (example: `/promo NIBO50`)");
+    }
+    try {
+      const result = await deps.paymentService.redeemPromoCode(buildTgUser(ctx.from), code);
+      await replySafe(ctx, `🎟️ *Promo Applied!*\n${result.message}`);
+    } catch (err: any) {
+      await replySafe(ctx, `⚠️ ${err?.message || "Could not apply promo code."}`);
+    }
   });
 
   bot.command("pro", async (ctx) => {

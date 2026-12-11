@@ -305,6 +305,7 @@ export function App() {
                 }}
                 onOpenPro={() => setShowProModal(true)}
                 onOpenShare={() => setShowShareModal(true)}
+                onPromoApplied={refreshDashboard}
               />
             )}
 

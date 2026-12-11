@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
+  Archive,
   Calendar,
   Check,
   Clock,
+  Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   Loader2,
   Megaphone,
   Pause,
@@ -56,16 +60,20 @@ export const AdminView: React.FC = () => {
   const [promoTarget, setPromoTarget] = useState<'pro' | 'premium' | 'both'>('both');
   const [promoMaxUses, setPromoMaxUses] = useState('5');
   const [promoDays, setPromoDays] = useState('7');
+  const [promoPromoter, setPromoPromoter] = useState('');
+  const [promoPayoutEtb, setPromoPayoutEtb] = useState('0');
   const [promoNotes, setPromoNotes] = useState('');
   const [promoBroadcastNow, setPromoBroadcastNow] = useState(true);
 
   // Ad form state (Addis Ababa Time / EAT)
   const [adTitle, setAdTitle] = useState('');
+  const [adSponsor, setAdSponsor] = useState('');
   const [adText, setAdText] = useState('');
   const [adImageUrl, setAdImageUrl] = useState('');
   const [adCtaUrl, setAdCtaUrl] = useState('');
   const [adContractUrl, setAdContractUrl] = useState('');
   const [adPlacement, setAdPlacement] = useState<'both' | 'webapp_banner' | 'telegram_broadcast'>('both');
+  const [adShowcase, setAdShowcase] = useState(true);
   const [adStartDate, setAdStartDate] = useState<string>(getEatTodayDate);
   const [adDurationDays, setAdDurationDays] = useState('3');
   const [adTimesPerDay, setAdTimesPerDay] = useState(3);
@@ -126,6 +134,8 @@ export const AdminView: React.FC = () => {
         value: Number(promoValue) || 10,
         targetPlan: promoTarget,
         maxUses: Math.max(1, Number(promoMaxUses) || 5),
+        promoterName: promoPromoter.trim() || undefined,
+        payoutPerUseEtb: Math.max(0, Number(promoPayoutEtb) || 0),
         validDays: Math.max(1, Number(promoDays) || 7),
         notes: promoNotes.trim() || undefined,
         broadcastNow: promoBroadcastNow,
@@ -138,6 +148,8 @@ export const AdminView: React.FC = () => {
         }`,
       });
       setPromoCode('');
+      setPromoPromoter('');
+      setPromoPayoutEtb('0');
       setPromoNotes('');
       await load();
     } catch (err: any) {
@@ -187,11 +199,13 @@ export const AdminView: React.FC = () => {
     try {
       const res = await api.adminCreateAd({
         title: adTitle.trim(),
+        sponsorName: adSponsor.trim() || undefined,
         adText: adText.trim(),
         imageUrl: adImageUrl.trim() || undefined,
         ctaUrl: adCtaUrl.trim() || undefined,
         contractUrl: adContractUrl.trim() || undefined,
         placement: adPlacement,
+        showcase: adShowcase,
         startDate: adStartDate || getEatTodayDate(),
         durationDays: Math.max(1, Number(adDurationDays) || 3),
         timesPerDay: adTimesPerDay,
@@ -207,6 +221,7 @@ export const AdminView: React.FC = () => {
           : `Ad "${res.ad.title}" scheduled (${res.ad.durationDays} days · ${res.ad.timesPerDay}x/day EAT)!`,
       });
       setAdTitle('');
+      setAdSponsor('');
       setAdText('');
       setAdImageUrl('');
       setAdCtaUrl('');
@@ -344,6 +359,31 @@ export const AdminView: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[10px] text-[#6e6e73] mb-0.5">Promoter Name</label>
+              <input
+                type="text"
+                value={promoPromoter}
+                onChange={(e) => setPromoPromoter(e.target.value)}
+                placeholder="e.g. Coach Abebe"
+                className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#6e6e73] mb-0.5">Payout / Use (ETB)</label>
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                value={promoPayoutEtb}
+                onChange={(e) => setPromoPayoutEtb(e.target.value)}
+                placeholder="e.g. 30"
+                className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
             <select
               value={promoTarget}
               onChange={(e) => setPromoTarget(e.target.value as 'pro' | 'premium' | 'both')}
@@ -383,51 +423,110 @@ export const AdminView: React.FC = () => {
         </form>
 
         <div className="space-y-2">
-          {(data?.promos || []).map((promo) => (
-            <div
-              key={promo.id}
-              className="apple-inset rounded-2xl p-3 flex items-center justify-between gap-2"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center space-x-2">
-                  <span className="text-xs font-extrabold tracking-wide text-[#0071e3] dark:text-[#2997ff]">
-                    {promo.code}
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 font-semibold">
-                    {promo.effect === 'discount_pct'
-                      ? `${promo.value}% OFF`
-                      : `${promo.value}d FREE`}
-                  </span>
-                  <span className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6]">
-                    {promo.currentUses}/{promo.maxUses} used
-                  </span>
+          {(data?.promos || []).map((promo) => {
+            const botUser = (data?.botUsername || 'NiboGymBot').replace(/^@/, '');
+            const referralUrl = `https://t.me/${botUser}?start=${promo.code}`;
+            const owedEtb =
+              promo.totalOwedEtb ??
+              Math.round(promo.currentUses * (promo.payoutPerUseEtb || 0) * 100) / 100;
+            return (
+              <div
+                key={promo.id}
+                className="apple-inset rounded-2xl p-3 flex items-start justify-between gap-2"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-extrabold tracking-wide text-[#0071e3] dark:text-[#2997ff]">
+                      {promo.code}
+                    </span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/5 dark:bg-white/10 font-semibold">
+                      {promo.effect === 'discount_pct'
+                        ? `${promo.value}% OFF`
+                        : `${promo.value}d FREE`}
+                    </span>
+                    {!promo.active && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-500 font-semibold">
+                        Paused
+                      </span>
+                    )}
+                    <span className="text-[10px] font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                      {promo.currentUses}/{promo.maxUses} used
+                    </span>
+                    {(promo.paidConversions ?? 0) > 0 && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-[#34c759]/15 text-[#34c759] font-semibold">
+                        {promo.paidConversions} paid
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6]">
+                    {promo.promoterName ? `Promoter: ${promo.promoterName} · ` : ''}
+                    {(promo.payoutPerUseEtb || 0) > 0
+                      ? `Rate: ${promo.payoutPerUseEtb} ETB/use · Owed: ${owedEtb} ETB · `
+                      : ''}
+                    Plan: {promo.targetPlan.toUpperCase()} · Exp {promo.expiresAt.slice(0, 10)}
+                  </div>
+                  {promo.usedBySummary && (
+                    <div className="text-[10px] text-[#86868b] truncate">
+                      Used by: {promo.usedBySummary}
+                    </div>
+                  )}
                 </div>
-                <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6] mt-0.5">
-                  Plan: {promo.targetPlan.toUpperCase()} · Exp {promo.expiresAt.slice(0, 10)}
+                <div className="flex items-center space-x-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      await navigator.clipboard?.writeText(referralUrl).catch(() => {});
+                      triggerHaptic('light');
+                      setMsg({
+                        type: 'ok',
+                        text: `Copied promoter link: ${referralUrl}`,
+                      });
+                    }}
+                    title="Copy Telegram Referral Link"
+                    className="p-2 rounded-xl bg-black/5 dark:bg-white/10 text-[#1d1d1f] dark:text-[#f5f5f7] apple-press"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.adminUpdatePromoStatus(promo.id, !promo.active);
+                        await load();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    title={promo.active ? 'Pause promo (keeps payout stats)' : 'Activate promo'}
+                    className="p-2 rounded-xl bg-amber-500/10 text-amber-500 apple-press"
+                  >
+                    {promo.active ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleBroadcastPromo(promo.id, promo.code)}
+                    title="Send promo to all users"
+                    className="p-2 rounded-xl bg-[#0071e3]/10 text-[#0071e3] apple-press"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleDeletePromo(promo.id)}
+                    title="Delete promo"
+                    className="p-2 rounded-xl bg-rose-500/10 text-rose-500 apple-press"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
-              <div className="flex items-center space-x-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleBroadcastPromo(promo.id, promo.code)}
-                  title="Send promo to all users"
-                  className="p-2 rounded-xl bg-[#0071e3]/10 text-[#0071e3] apple-press"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => handleDeletePromo(promo.id)}
-                  title="Delete promo"
-                  className="p-2 rounded-xl bg-rose-500/10 text-rose-500 apple-press"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
           {data?.promos.length === 0 && (
             <p className="text-xs text-[#86868b] text-center py-2">No promo codes yet.</p>
           )}
@@ -436,29 +535,65 @@ export const AdminView: React.FC = () => {
 
       {/* Notion Ads & Sponsors Manager (Addis Ababa Time EAT) */}
       <div className="apple-glass-card rounded-3xl p-4 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center space-x-2">
             <Megaphone className="w-4 h-4 text-amber-500" />
             <h3 className="text-sm font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
-              Ads & Sponsors (Addis Ababa Time)
+              Ads & Sponsors (EAT)
             </h3>
           </div>
-          {data?.eatNow && (
-            <span className="text-[10px] font-semibold text-[#0071e3] dark:text-[#2997ff]">
-              EAT {data.eatNow.timeStr}
-            </span>
-          )}
+          <div className="flex items-center space-x-1.5">
+            {data?.eatNow && (
+              <span className="text-[10px] font-semibold text-[#0071e3] dark:text-[#2997ff]">
+                EAT {data.eatNow.timeStr}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                const url = `${window.location.origin}/showcase`;
+                await navigator.clipboard?.writeText(url).catch(() => {});
+                triggerHaptic('light');
+                setMsg({
+                  type: 'ok',
+                  text: `Copied Client Ad Showcase link: ${url}`,
+                });
+              }}
+              className="px-2 py-1 rounded-xl bg-[#0071e3]/10 text-[#0071e3] text-[10px] font-semibold inline-flex items-center space-x-1"
+            >
+              <Copy className="w-3 h-3" />
+              <span>Copy Portfolio</span>
+            </button>
+            <a
+              href="/showcase"
+              target="_blank"
+              rel="noreferrer"
+              className="px-2 py-1 rounded-xl bg-black/5 dark:bg-white/10 text-[10px] font-semibold inline-flex items-center space-x-1"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>View</span>
+            </a>
+          </div>
         </div>
 
         <form onSubmit={handleCreateAd} className="apple-inset rounded-2xl p-3 space-y-2.5">
-          <input
-            type="text"
-            required
-            value={adTitle}
-            onChange={(e) => setAdTitle(e.target.value)}
-            placeholder="Campaign Title (e.g. Ethio Fitness · 30% OFF Protein)"
-            className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
-          />
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="text"
+              required
+              value={adTitle}
+              onChange={(e) => setAdTitle(e.target.value)}
+              placeholder="Campaign Title (e.g. 30% OFF Protein)"
+              className="bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
+            />
+            <input
+              type="text"
+              value={adSponsor}
+              onChange={(e) => setAdSponsor(e.target.value)}
+              placeholder="Sponsor / Client (e.g. Ethio Fitness)"
+              className="bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
+            />
+          </div>
           <textarea
             rows={2}
             required
@@ -572,6 +707,16 @@ export const AdminView: React.FC = () => {
           <label className="flex items-center space-x-2 text-xs text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer">
             <input
               type="checkbox"
+              checked={adShowcase}
+              onChange={(e) => setAdShowcase(e.target.checked)}
+              className="rounded accent-[#0071e3]"
+            />
+            <span>Include in Public Client Ad Showcase (/showcase)</span>
+          </label>
+
+          <label className="flex items-center space-x-2 text-xs text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer">
+            <input
+              type="checkbox"
               checked={adDeployNow}
               onChange={(e) => setAdDeployNow(e.target.checked)}
               className="rounded accent-[#0071e3]"
@@ -594,10 +739,15 @@ export const AdminView: React.FC = () => {
             <div key={ad.id} className="apple-inset rounded-2xl p-3 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="flex items-center space-x-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
                       {ad.title}
                     </span>
+                    {ad.sponsorName && (
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#0071e3]/10 text-[#0071e3] font-semibold">
+                        {ad.sponsorName}
+                      </span>
+                    )}
                     <span
                       className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
                         ad.status === 'Active'
@@ -662,6 +812,48 @@ export const AdminView: React.FC = () => {
                     ) : (
                       <Pause className="w-3.5 h-3.5" />
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.adminUpdateAdShowcase(ad.id, ad.showcase === false);
+                        await load();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    title={ad.showcase !== false ? 'Visible in Client Showcase (click to hide)' : 'Hidden from Showcase (click to include)'}
+                    className={`p-1.5 rounded-xl ${
+                      ad.showcase !== false
+                        ? 'bg-[#34c759]/15 text-[#34c759]'
+                        : 'bg-black/5 dark:bg-white/10 text-[#86868b]'
+                    }`}
+                  >
+                    {ad.showcase !== false ? (
+                      <Eye className="w-3.5 h-3.5" />
+                    ) : (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.adminUpdateAdStatus(ad.id, 'Archived');
+                        await load();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    title="Archive (keeps campaign in Notion & Portfolio)"
+                    className="p-1.5 rounded-xl bg-black/5 dark:bg-white/10 text-[#6e6e73]"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
                   </button>
                   <button
                     type="button"

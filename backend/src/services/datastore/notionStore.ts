@@ -170,6 +170,8 @@ export class NotionStore implements NiboStore {
       proExpiresAt: getDate(p["Pro Expires At"]),
       activeDiscountPct: typeof extra.activeDiscountPct === "number" ? extra.activeDiscountPct : undefined,
       activePromoCode: typeof extra.activePromoCode === "string" ? extra.activePromoCode : undefined,
+      referredByPromoCode:
+        typeof extra.referredByPromoCode === "string" ? extra.referredByPromoCode : undefined,
       redeemedPromos: Array.isArray(extra.redeemedPromos) ? extra.redeemedPromos : undefined,
       lastMissedReminderDate:
         typeof extra.lastMissedReminderDate === "string" ? extra.lastMissedReminderDate : undefined,
@@ -224,6 +226,7 @@ export class NotionStore implements NiboStore {
             phone: profile.phone ?? null,
             activeDiscountPct: profile.activeDiscountPct ?? null,
             activePromoCode: profile.activePromoCode ?? null,
+            referredByPromoCode: profile.referredByPromoCode ?? null,
             redeemedPromos: profile.redeemedPromos ?? null,
             lastMissedReminderDate: profile.lastMissedReminderDate ?? null,
           })
@@ -844,6 +847,7 @@ export class NotionStore implements NiboStore {
       currency: getText(p["Currency"]) || "XTR",
       status: (getSelect(p["Status"], "pending") as ProPayment["status"]) || "pending",
       reference: getText(p["Reference"]),
+      promoCode: getText(p["Promo Code"]) || undefined,
       proofUrl: p["Proof URL"]?.url || "",
       createdAt: getDate(p["Created At"]) || page.created_time,
       resolvedAt: getDate(p["Resolved At"]),
@@ -896,6 +900,7 @@ export class NotionStore implements NiboStore {
         Currency: { rich_text: toRichTextChunks(payment.currency) },
         Status: { select: { name: payment.status } },
         Reference: { rich_text: toRichTextChunks(payment.reference) },
+        "Promo Code": { rich_text: toRichTextChunks(payment.promoCode || "") },
         "Proof URL": { url: payment.proofUrl || null },
         "Created At": { date: { start: payment.createdAt } },
         "Resolved At": payment.resolvedAt ? { date: { start: payment.resolvedAt } } : { date: null },
@@ -911,6 +916,7 @@ export class NotionStore implements NiboStore {
         Plan: { select: { name: payment.plan || "pro" } },
         Status: { select: { name: payment.status } },
         Reference: { rich_text: toRichTextChunks(payment.reference) },
+        "Promo Code": { rich_text: toRichTextChunks(payment.promoCode || "") },
         "Proof URL": { url: payment.proofUrl || null },
         "Resolved At": payment.resolvedAt ? { date: { start: payment.resolvedAt } } : { date: null },
       },
@@ -920,6 +926,12 @@ export class NotionStore implements NiboStore {
 
   private mapPromoPage(page: any): PromoCode {
     const p = page.properties || {};
+    const currentUses = Math.max(0, getNum(p["Current Uses"], 0));
+    const payoutPerUseEtb = Math.max(0, getNum(p["Payout Rate (ETB)"], 0));
+    const paidConversions = Math.max(0, getNum(p["Paid Conversions"], 0));
+    const storedOwed = getNum(p["Total Owed (ETB)"], -1);
+    const totalOwedEtb =
+      storedOwed >= 0 ? storedOwed : Math.round(currentUses * payoutPerUseEtb * 100) / 100;
     return {
       id: page.id,
       code: (getTitle(p["Code"]) || "").trim().toUpperCase(),
@@ -927,7 +939,12 @@ export class NotionStore implements NiboStore {
       value: getNum(p["Value"], 0),
       targetPlan: (getSelect(p["Target Plan"], "both") as PromoCode["targetPlan"]) || "both",
       maxUses: Math.max(1, getNum(p["Max Uses"], 1)),
-      currentUses: Math.max(0, getNum(p["Current Uses"], 0)),
+      currentUses,
+      promoterName: getText(p["Promoter"]) || "",
+      payoutPerUseEtb,
+      paidConversions,
+      totalOwedEtb,
+      usedBySummary: getText(p["Used By"]) || "",
       expiresAt: getDate(p["Expires At"]) || new Date(Date.now() + 7 * 86400000).toISOString(),
       active: p["Active"]?.checkbox !== false,
       notes: getText(p["Notes"]) || "",
@@ -966,6 +983,10 @@ export class NotionStore implements NiboStore {
       return normalized;
     }
 
+    const payoutRate = Math.max(0, normalized.payoutPerUseEtb ?? 0);
+    const totalOwed =
+      normalized.totalOwedEtb ?? Math.round(normalized.currentUses * payoutRate * 100) / 100;
+
     const properties: any = {
       Code: { title: toRichTextChunks(normalized.code) },
       Effect: { select: { name: normalized.effect } },
@@ -973,6 +994,11 @@ export class NotionStore implements NiboStore {
       "Target Plan": { select: { name: normalized.targetPlan } },
       "Max Uses": { number: normalized.maxUses },
       "Current Uses": { number: normalized.currentUses },
+      Promoter: { rich_text: toRichTextChunks(normalized.promoterName || "") },
+      "Payout Rate (ETB)": { number: payoutRate },
+      "Paid Conversions": { number: Math.max(0, normalized.paidConversions ?? 0) },
+      "Total Owed (ETB)": { number: totalOwed },
+      "Used By": { rich_text: toRichTextChunks((normalized.usedBySummary || "").slice(0, 1900)) },
       "Expires At": { date: { start: normalized.expiresAt } },
       Active: { checkbox: normalized.active },
       Notes: { rich_text: toRichTextChunks(normalized.notes || "") },
@@ -1035,22 +1061,28 @@ export class NotionStore implements NiboStore {
         ? schedule.timesPerDay
         : getNum(p["Times Per Day"], dailyTimes.length || 1);
 
+    const jsonSentCount =
+      typeof schedule.totalBroadcastsSent === "number" ? schedule.totalBroadcastsSent : 0;
+    const propSentCount = getNum(p["Broadcasts Sent"], -1);
+
     return {
       id: page.id,
       title: getTitle(p["Campaign Title"]) || "Sponsored Ad",
+      sponsorName: getText(p["Sponsor"]) || (typeof schedule.sponsorName === "string" ? schedule.sponsorName : ""),
       adText: getText(p["Ad Text"]) || "",
       imageUrl: p["Image URL"]?.url || "",
       ctaUrl: p["CTA URL"]?.url || "",
       contractUrl: p["Contract URL"]?.url || "",
       placement: (getSelect(p["Placement"], "both") as AdCampaign["placement"]) || "both",
       status: (getSelect(p["Status"], "Scheduled") as AdCampaign["status"]) || "Scheduled",
+      showcase: p["Showcase"] ? p["Showcase"]?.checkbox !== false : schedule.showcase !== false,
       startDate,
       durationDays: Math.max(1, durationDays),
       timesPerDay: Math.max(1, timesPerDay),
       dailyTimes,
       sentSlots: Array.isArray(schedule.sentSlots) ? schedule.sentSlots : [],
       lastDeployedAt: schedule.lastDeployedAt ?? null,
-      totalBroadcastsSent: typeof schedule.totalBroadcastsSent === "number" ? schedule.totalBroadcastsSent : 0,
+      totalBroadcastsSent: Math.max(jsonSentCount, propSentCount >= 0 ? propSentCount : 0),
       scheduledAt,
       expiresAt: getDate(p["Expires At"]),
       createdAt: getDate(p["Created At"]) || page.created_time || new Date().toISOString(),
@@ -1087,12 +1119,15 @@ export class NotionStore implements NiboStore {
 
     const properties: any = {
       "Campaign Title": { title: toRichTextChunks(ad.title) },
+      Sponsor: { rich_text: toRichTextChunks(ad.sponsorName || "") },
       "Ad Text": { rich_text: toRichTextChunks(ad.adText) },
       "Image URL": { url: ad.imageUrl || null },
       "CTA URL": { url: ad.ctaUrl || null },
       "Contract URL": { url: ad.contractUrl || null },
       Placement: { select: { name: ad.placement } },
       Status: { select: { name: ad.status } },
+      Showcase: { checkbox: ad.showcase !== false },
+      "Broadcasts Sent": { number: Math.max(0, ad.totalBroadcastsSent ?? 0) },
       "Start Date": { date: { start: ad.startDate } },
       "Duration Days": { number: ad.durationDays },
       "Times Per Day": { number: ad.timesPerDay },
@@ -1106,6 +1141,8 @@ export class NotionStore implements NiboStore {
             sentSlots: (ad.sentSlots || []).slice(-60),
             lastDeployedAt: ad.lastDeployedAt ?? null,
             totalBroadcastsSent: ad.totalBroadcastsSent ?? 0,
+            sponsorName: ad.sponsorName || "",
+            showcase: ad.showcase !== false,
           })
         ),
       },

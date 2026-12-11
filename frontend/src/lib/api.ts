@@ -30,6 +30,8 @@ export interface UserProfile {
   proExpiresAt?: string | null;
   activeDiscountPct?: number;
   activePromoCode?: string;
+  referredByPromoCode?: string;
+  redeemedPromos?: string[];
 }
 
 export interface UserAccessState {
@@ -282,6 +284,11 @@ export interface PromoCodeItem {
   targetPlan: 'pro' | 'premium' | 'both';
   maxUses: number;
   currentUses: number;
+  promoterName?: string;
+  payoutPerUseEtb?: number;
+  paidConversions?: number;
+  totalOwedEtb?: number;
+  usedBySummary?: string;
   expiresAt: string;
   active: boolean;
   notes: string;
@@ -291,12 +298,14 @@ export interface PromoCodeItem {
 export interface AdCampaignItem {
   id: string;
   title: string;
+  sponsorName?: string;
   adText: string;
   imageUrl: string;
   ctaUrl: string;
   contractUrl: string;
   placement: 'both' | 'webapp_banner' | 'telegram_broadcast';
-  status: 'Scheduled' | 'Active' | 'Paused' | 'Sent';
+  status: 'Scheduled' | 'Active' | 'Paused' | 'Sent' | 'Archived';
+  showcase?: boolean;
   startDate: string;
   durationDays: number;
   timesPerDay: number;
@@ -327,6 +336,7 @@ export interface CommunityFoodItem {
 }
 
 export interface AdminOverviewResponse {
+  botUsername?: string;
   eatNow?: {
     dateStr: string;
     timeStr: string;
@@ -548,6 +558,8 @@ export const api = {
     value: number;
     targetPlan: 'pro' | 'premium' | 'both';
     maxUses: number;
+    promoterName?: string;
+    payoutPerUseEtb?: number;
     validDays: number;
     notes?: string;
     broadcastNow?: boolean;
@@ -557,6 +569,11 @@ export const api = {
       promo: PromoCodeItem;
       broadcast?: { sentCount: number; totalUsers: number };
     }>('/api/admin/promos', { method: 'POST', body: JSON.stringify(data) }),
+  adminUpdatePromoStatus: (id: string, active: boolean) =>
+    request<{ success: boolean; promo: PromoCodeItem }>(`/api/admin/promos/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active }),
+    }),
   adminBroadcastPromo: (id: string) =>
     request<{ success: boolean; sentCount: number; totalUsers: number }>(
       `/api/admin/promos/${id}/broadcast`,
@@ -566,11 +583,13 @@ export const api = {
     request<{ success: boolean }>(`/api/admin/promos/${id}`, { method: 'DELETE' }),
   adminCreateAd: (data: {
     title: string;
+    sponsorName?: string;
     adText: string;
     imageUrl?: string;
     ctaUrl?: string;
     contractUrl?: string;
     placement: 'both' | 'webapp_banner' | 'telegram_broadcast';
+    showcase?: boolean;
     startDate?: string;
     durationDays: number;
     timesPerDay: number;
@@ -600,6 +619,11 @@ export const api = {
     request<{ success: boolean; ad: AdCampaignItem }>(`/api/admin/ads/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    }),
+  adminUpdateAdShowcase: (id: string, showcase: boolean) =>
+    request<{ success: boolean; ad: AdCampaignItem }>(`/api/admin/ads/${id}/showcase`, {
+      method: 'PATCH',
+      body: JSON.stringify({ showcase }),
     }),
   adminDeleteAd: (id: string) =>
     request<{ success: boolean }>(`/api/admin/ads/${id}`, { method: 'DELETE' }),

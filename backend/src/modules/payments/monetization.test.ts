@@ -312,4 +312,146 @@ describe("Monetization, Trial Lockout, Promos, Verify.et & Ads", () => {
     const expiredBody = (await expiredProAds.json()) as any;
     expect(expiredBody.ads).toEqual([]);
   });
+
+  it("tracks promoter usages, payouts owed, paid conversions, and allows pausing", async () => {
+    const createPromoRes = await fetch(`${baseUrl}/api/admin/promos`, {
+      method: "POST",
+      headers: {
+        Authorization: authFor(adminId, "Admin"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        code: "COACHABEBE",
+        effect: "discount_pct",
+        value: 20,
+        targetPlan: "both",
+        maxUses: 10,
+        promoterName: "Coach Abebe",
+        payoutPerUseEtb: 40,
+        validDays: 14,
+      }),
+    });
+    expect(createPromoRes.status).toBe(201);
+
+    const promoUserA = 900101;
+    const promoUserB = 900102;
+
+    // Both users sign up / redeem promo code
+    const redeemA = await fetch(`${baseUrl}/api/payments/redeem-promo`, {
+      method: "POST",
+      headers: {
+        Authorization: authFor(promoUserA, "Kaleb"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ code: "COACHABEBE" }),
+    });
+    expect(redeemA.status).toBe(200);
+
+    const redeemB = await fetch(`${baseUrl}/api/payments/redeem-promo`, {
+      method: "POST",
+      headers: {
+        Authorization: authFor(promoUserB, "Meron"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ code: "COACHABEBE" }),
+    });
+    expect(redeemB.status).toBe(200);
+
+    // Duplicate redemption by same user must fail without double counting
+    const dupA = await fetch(`${baseUrl}/api/payments/redeem-promo`, {
+      method: "POST",
+      headers: {
+        Authorization: authFor(promoUserA, "Kaleb"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ code: "COACHABEBE" }),
+    });
+    expect(dupA.status).toBe(400);
+
+    // promoUserA completes paid Verify.et checkout -> increments paidConversions
+    const payRes = await fetch(`${baseUrl}/api/payments/verify-et`, {
+      method: "POST",
+      headers: {
+        Authorization: authFor(promoUserA, "Kaleb"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        plan: "pro",
+        provider: "telebirr",
+        referenceNumber: "FT25PROMO999",
+      }),
+    });
+    expect(payRes.status).toBe(200);
+
+    const listRes = await fetch(`${baseUrl}/api/admin/promos`, {
+      headers: { Authorization: authFor(adminId, "Admin") },
+    });
+    const listBody = (await listRes.json()) as any;
+    const promo = listBody.promos.find((p: any) => p.code === "COACHABEBE");
+    expect(promo).toBeDefined();
+    expect(promo.promoterName).toBe("Coach Abebe");
+    expect(promo.currentUses).toBe(2);
+    expect(promo.payoutPerUseEtb).toBe(40);
+    expect(promo.totalOwedEtb).toBe(80);
+    expect(promo.paidConversions).toBe(1);
+    expect(promo.usedBySummary).toContain("Kaleb");
+    expect(promo.usedBySummary).toContain("Meron");
+
+    // Admin pauses promo without deleting payout history
+    const pauseRes = await fetch(`${baseUrl}/api/admin/promos/${promo.id}/status`, {
+      method: "PATCH",
+      headers: {
+        Authorization: authFor(adminId, "Admin"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ active: false }),
+    });
+    expect(pauseRes.status).toBe(200);
+    const pausedBody = (await pauseRes.json()) as any;
+    expect(pausedBody.promo.active).toBe(false);
+    expect(pausedBody.promo.totalOwedEtb).toBe(80);
+  });
+
+  it("exposes published sponsor ads on public /showcase without leaking contracts or drafts", async () => {
+    const secretContract = "https://drive.google.com/file/d/SECRET_CONTRACT_123/view";
+
+    // Create a hidden campaign
+    await fetch(`${baseUrl}/api/admin/ads`, {
+      method: "POST",
+      headers: {
+        Authorization: authFor(adminId, "Admin"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        title: "Internal Test Ad Hidden",
+        sponsorName: "Internal QA",
+        adText: "Should not appear publicly",
+        contractUrl: secretContract,
+        placement: "webapp_banner",
+        showcase: false,
+        durationDays: 2,
+        timesPerDay: 1,
+        deployNow: true,
+      }),
+    });
+
+    // Showcase API must include previously deployed Ethio Fitness ad (Status: Sent) and omit hidden/contractUrl
+    const jsonRes = await fetch(`${baseUrl}/api/ads/showcase`);
+    expect(jsonRes.status).toBe(200);
+    const body = (await jsonRes.json()) as any;
+    expect(body.success).toBe(true);
+    expect(body.stats.totalAthletes).toBeGreaterThanOrEqual(3);
+    const titles = body.ads.map((a: any) => a.title);
+    expect(titles).toContain("Ethio Fitness_Protein");
+    expect(titles).not.toContain("Internal Test Ad Hidden");
+    expect(JSON.stringify(body)).not.toContain("SECRET_CONTRACT_123");
+
+    // Public HTML showcase page renders cleanly without auth
+    const htmlRes = await fetch(`${baseUrl}/showcase`);
+    expect(htmlRes.status).toBe(200);
+    const html = await htmlRes.text();
+    expect(html).toContain("Ethio Fitness_Protein");
+    expect(html).not.toContain("SECRET_CONTRACT_123");
+    expect(html).not.toContain("Internal Test Ad Hidden");
+  });
 });

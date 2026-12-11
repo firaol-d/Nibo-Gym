@@ -1,6 +1,8 @@
 import { InputFile } from "grammy";
+import { env } from "../../config/env.js";
 import type { NiboStore } from "../../services/datastore/types.js";
 import type { AdCampaign, PromoCode } from "../../types/domain.js";
+import { isSafeHttpUrl } from "../../utils/urlValidation.js";
 import { isUserPremiumActive } from "../users/userService.js";
 
 const EAT_OFFSET_MS = 3 * 60 * 60 * 1000; // East African Time (UTC+3, Africa/Addis_Ababa)
@@ -136,7 +138,8 @@ export class AdService {
       }));
   }
 
-  private async fetchImageBufferIfNeeded(url: string): Promise<Buffer | null> {
+  private async fetchImagePayload(url: string): Promise<{ buffer: Buffer; contentType: string } | null> {
+    if (!isSafeHttpUrl(url)) return null;
     const driveId = extractGoogleDriveFileId(url);
     const candidates = driveId
       ? [
@@ -146,13 +149,17 @@ export class AdService {
       : [url];
 
     for (const candidate of candidates) {
+      if (!isSafeHttpUrl(candidate)) continue;
       try {
         const res = await fetch(candidate, { redirect: "follow" });
         const contentType = res.headers.get("content-type") || "";
         if (res.ok && contentType.startsWith("image/")) {
           const arr = await res.arrayBuffer();
           if (arr.byteLength > 256) {
-            return Buffer.from(arr);
+            return {
+              buffer: Buffer.from(arr),
+              contentType: contentType.split(";")[0]?.trim() || "image/jpeg",
+            };
           }
         }
       } catch {
@@ -160,6 +167,63 @@ export class AdService {
       }
     }
     return null;
+  }
+
+  private async fetchImageBufferIfNeeded(url: string): Promise<Buffer | null> {
+    const payload = await this.fetchImagePayload(url);
+    return payload?.buffer ?? null;
+  }
+
+  isShowcaseEligible(ad: AdCampaign): boolean {
+    if (ad.showcase === false) return false;
+    if (ad.status === "Active" || ad.status === "Sent" || ad.status === "Archived") {
+      return true;
+    }
+    return Boolean(
+      ad.lastDeployedAt || (ad.totalBroadcastsSent ?? 0) > 0 || (ad.sentSlots?.length ?? 0) > 0
+    );
+  }
+
+  async getPublicShowcase() {
+    const [allAds, allUsers] = await Promise.all([
+      this.store.listAds(),
+      this.store.listAllUsers(),
+    ]);
+    const publishedAds = allAds.filter((ad) => this.isShowcaseEligible(ad));
+    const totalBlastsSent = publishedAds.reduce(
+      (sum, ad) => sum + Math.max(0, ad.totalBroadcastsSent ?? (ad.sentSlots?.length ? 1 : 0)),
+      0
+    );
+
+    return {
+      stats: {
+        totalAthletes: allUsers.length,
+        campaignsDelivered: publishedAds.length,
+        totalBlastsSent,
+      },
+      botUsername: env.TELEGRAM_BOT_USERNAME || "NiboGymBot",
+      ads: publishedAds.map((ad) => ({
+        id: ad.id,
+        title: ad.title,
+        sponsorName: ad.sponsorName || "",
+        adText: ad.adText,
+        hasImage: Boolean(ad.imageUrl && isSafeHttpUrl(ad.imageUrl)),
+        ctaUrl: ad.ctaUrl && isSafeHttpUrl(ad.ctaUrl) ? ad.ctaUrl : "",
+        placement: ad.placement,
+        status: ad.status,
+        startDate: ad.startDate,
+        durationDays: ad.durationDays,
+        totalBroadcastsSent: ad.totalBroadcastsSent ?? 0,
+        lastDeployedAt: ad.lastDeployedAt ?? null,
+      })),
+    };
+  }
+
+  async getShowcaseAdImage(adId: string): Promise<{ buffer: Buffer; contentType: string } | null> {
+    const allAds = await this.store.listAds();
+    const ad = allAds.find((a) => a.id === adId && this.isShowcaseEligible(a));
+    if (!ad || !ad.imageUrl || !isSafeHttpUrl(ad.imageUrl)) return null;
+    return this.fetchImagePayload(ad.imageUrl);
   }
 
   async broadcastAdToUsers(
@@ -295,7 +359,7 @@ export class AdService {
       const eatNow = getEatParts(nowMs);
 
       for (const ad of ads) {
-        if (ad.status === "Paused" || ad.status === "Sent") continue;
+        if (ad.status === "Paused" || ad.status === "Sent" || ad.status === "Archived") continue;
 
         const startDate = ad.startDate || getEatParts(new Date(ad.scheduledAt).getTime()).dateStr;
         const durationDays = Math.max(1, ad.durationDays || 1);

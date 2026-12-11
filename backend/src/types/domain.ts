@@ -31,6 +31,7 @@ export interface UserProfile {
   proExpiresAt?: string | null | undefined;
   activeDiscountPct?: number | undefined;
   activePromoCode?: string | undefined;
+  referredByPromoCode?: string | undefined;
   redeemedPromos?: string[] | undefined;
   lastMissedReminderDate?: string | undefined;
   createdAt: string;
@@ -182,6 +183,7 @@ export interface ProPayment {
   currency: string;
   status: "pending" | "approved" | "rejected";
   reference: string;
+  promoCode?: string | undefined;
   proofUrl: string;
   createdAt: string;
   resolvedAt?: string | null | undefined;
@@ -197,6 +199,11 @@ export interface PromoCode {
   targetPlan: "pro" | "premium" | "both";
   maxUses: number;
   currentUses: number;
+  promoterName?: string | undefined;
+  payoutPerUseEtb?: number | undefined;
+  paidConversions?: number | undefined;
+  totalOwedEtb?: number | undefined;
+  usedBySummary?: string | undefined;
   expiresAt: string; // ISO date/time
   active: boolean;
   notes: string;
@@ -204,17 +211,19 @@ export interface PromoCode {
 }
 
 export type AdPlacement = "both" | "webapp_banner" | "telegram_broadcast";
-export type AdStatus = "Scheduled" | "Active" | "Paused" | "Sent";
+export type AdStatus = "Scheduled" | "Active" | "Paused" | "Sent" | "Archived";
 
 export interface AdCampaign {
   id: string;
   title: string;
+  sponsorName?: string | undefined;
   adText: string;
   imageUrl: string;
   ctaUrl: string;
   contractUrl: string;
   placement: AdPlacement;
   status: AdStatus;
+  showcase?: boolean | undefined;
   startDate: string; // YYYY-MM-DD in EAT (Africa/Addis_Ababa UTC+3)
   durationDays: number; // How many days the ad stays UP
   timesPerDay: number; // How many times per day to deploy

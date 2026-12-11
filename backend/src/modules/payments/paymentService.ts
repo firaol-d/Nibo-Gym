@@ -64,6 +64,38 @@ export class PaymentService {
     this.bot = bot;
   }
 
+  private async recordPromoConversion(promoCode?: string | null): Promise<void> {
+    const normalized = promoCode?.trim().toUpperCase();
+    if (!normalized) return;
+    await this.withKeyLock(this.promoLocks, normalized, async () => {
+      const promo = await this.store.getPromoByCode(normalized);
+      if (!promo) return;
+      await this.store.upsertPromo({
+        ...promo,
+        paidConversions: (promo.paidConversions ?? 0) + 1,
+      });
+    });
+  }
+
+  private formatUsedByEntry(existingSummary: string | undefined, tgUser: TelegramUser): string {
+    const tag = `#${tgUser.id}`;
+    const label = `${tgUser.firstName}${tgUser.username ? ` (@${tgUser.username})` : ""} [${tag}]`;
+    const parts = (existingSummary || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.some((p) => p.includes(tag))) {
+      return parts.join(", ");
+    }
+    const next = [label, ...parts];
+    let joined = next.join(", ");
+    while (joined.length > 1800 && next.length > 1) {
+      next.pop();
+      joined = `${next.join(", ")} (+more)`;
+    }
+    return joined;
+  }
+
   getPlanPricing(profile: UserProfile) {
     const pct = profile.activeDiscountPct ?? 0;
     return {
@@ -75,6 +107,7 @@ export class PaymentService {
       premiumStarsPrice: computeDiscountedPrice(env.PREMIUM_STARS_PRICE, pct),
       activeDiscountPct: pct > 0 ? pct : null,
       activePromoCode: profile.activePromoCode ?? null,
+      referredByPromoCode: profile.referredByPromoCode ?? null,
     };
   }
 
@@ -132,6 +165,7 @@ export class PaymentService {
       proExpiresAt: expiresAt,
       activeDiscountPct: consumeDiscount ? undefined : existing.activeDiscountPct,
       activePromoCode: consumeDiscount ? undefined : existing.activePromoCode,
+      referredByPromoCode: existing.referredByPromoCode || extraRedeemedPromo,
       redeemedPromos,
       updatedAt: new Date().toISOString(),
     });
@@ -173,6 +207,7 @@ export class PaymentService {
         throw err;
       }
 
+      const usedPromoCode = profile.activePromoCode || profile.referredByPromoCode || undefined;
       const now = new Date().toISOString();
       const payment: ProPayment = {
         id: `pay-${crypto.randomUUID().slice(0, 8)}`,
@@ -183,6 +218,7 @@ export class PaymentService {
         currency: verification.currency || "ETB",
         status: "approved",
         reference: cleanRef,
+        promoCode: usedPromoCode,
         proofUrl: "",
         createdAt: now,
         resolvedAt: now,
@@ -190,6 +226,7 @@ export class PaymentService {
 
       await this.store.createPayment(payment);
       const updatedProfile = await this.activatePlan(tgUser.id, input.plan, env.PRO_DURATION_DAYS, true);
+      await this.recordPromoConversion(usedPromoCode).catch(() => {});
 
       if (this.bot?.api?.sendMessage) {
         const label = input.plan === "premium" ? "Premium (Ad-Free)" : "Pro";
@@ -257,6 +294,11 @@ export class PaymentService {
     starsAmount: number,
     payload = ""
   ) {
+    const existingProfile = await this.userService.getOrCreateUser({
+      id: telegramId,
+      firstName: "Athlete",
+    });
+    const usedPromoCode = existingProfile.activePromoCode || existingProfile.referredByPromoCode || undefined;
     const plan: PaidPlanTier = payload.includes(":premium:") ? "premium" : "pro";
     const now = new Date().toISOString();
     const payment: ProPayment = {
@@ -268,12 +310,14 @@ export class PaymentService {
       currency: "XTR",
       status: "approved",
       reference: chargeId,
+      promoCode: usedPromoCode,
       proofUrl: "",
       createdAt: now,
       resolvedAt: now,
     };
     await this.store.createPayment(payment);
     const updatedUser = await this.activatePlan(telegramId, plan, env.PRO_DURATION_DAYS, true);
+    await this.recordPromoConversion(usedPromoCode).catch(() => {});
     return { payment, profile: updatedUser };
   }
 
@@ -292,7 +336,10 @@ export class PaymentService {
     return this.withKeyLock(this.promoLocks, normalized, async () => {
       this.store.clearUserCache?.(tgUser.id);
       const profile = await this.userService.getOrCreateUser(tgUser);
-      if ((profile.redeemedPromos || []).includes(normalized)) {
+      if (
+        (profile.redeemedPromos || []).includes(normalized) ||
+        profile.referredByPromoCode === normalized
+      ) {
         const err = new Error("You have already redeemed this promo code.");
         (err as any).statusCode = 400;
         throw err;
@@ -330,10 +377,15 @@ export class PaymentService {
           throw err;
         }
 
-        // Reserve a slot atomically under promo lock
+        // Reserve a slot atomically under promo lock & compute promoter payout owed
+        const nextUses = dbPromo.currentUses + 1;
+        const payoutRate = Math.max(0, dbPromo.payoutPerUseEtb ?? 0);
+        const nextTotalOwed = Math.round(nextUses * payoutRate * 100) / 100;
         await this.store.upsertPromo({
           ...dbPromo,
-          currentUses: dbPromo.currentUses + 1,
+          currentUses: nextUses,
+          totalOwedEtb: nextTotalOwed,
+          usedBySummary: this.formatUsedByEntry(dbPromo.usedBySummary, tgUser),
         });
 
         if (dbPromo.effect === "free_days" || dbPromo.value >= 100) {
@@ -357,6 +409,7 @@ export class PaymentService {
             currency: "PROMO",
             status: "approved",
             reference: normalized,
+            promoCode: normalized,
             proofUrl: "",
             createdAt: now,
             resolvedAt: now,
@@ -386,6 +439,7 @@ export class PaymentService {
           ...profile,
           activeDiscountPct: pct,
           activePromoCode: normalized,
+          referredByPromoCode: profile.referredByPromoCode || normalized,
           redeemedPromos: [...(profile.redeemedPromos || []), normalized],
           updatedAt: new Date().toISOString(),
         });
@@ -453,6 +507,7 @@ export class PaymentService {
     const defaultAmt =
       plan === "premium" ? `${pricing.premiumPriceEtb} ETB` : `${pricing.proPriceEtb} ETB`;
 
+    const usedPromoCode = profile.activePromoCode || profile.referredByPromoCode || undefined;
     const now = new Date().toISOString();
     const created = await this.store.createPayment({
       id: `pay-${crypto.randomUUID().slice(0, 8)}`,
@@ -463,6 +518,7 @@ export class PaymentService {
       currency: "ETB",
       status: "pending",
       reference: input.reference.trim(),
+      promoCode: usedPromoCode,
       proofUrl: input.proofUrl?.trim() || "",
       createdAt: now,
       resolvedAt: null,
@@ -517,7 +573,10 @@ export class PaymentService {
 
     const plan: PaidPlanTier = payment.plan === "premium" ? "premium" : "pro";
     if (approve) {
-      await this.activatePlan(payment.telegramId, plan, env.PRO_DURATION_DAYS, true);
+      const updatedUser = await this.activatePlan(payment.telegramId, plan, env.PRO_DURATION_DAYS, true);
+      await this.recordPromoConversion(
+        payment.promoCode || updatedUser.referredByPromoCode
+      ).catch(() => {});
     } else {
       this.store.clearUserCache?.(payment.telegramId);
     }

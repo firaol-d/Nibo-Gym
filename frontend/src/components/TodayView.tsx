@@ -9,10 +9,11 @@ import {
   Scale,
   Share2,
   Sparkles,
+  Tag,
   Utensils,
   Zap,
 } from 'lucide-react';
-import type { AnalyticsResponse, DailyNutritionResponse, UserProfile } from '../lib/api';
+import { api, type AnalyticsResponse, type DailyNutritionResponse, type UserProfile } from '../lib/api';
 import { triggerHaptic } from '../lib/telegram';
 import { formatWeight, fromDisplayWeight, toDisplayWeight, weightUnit } from '../lib/units';
 
@@ -26,6 +27,7 @@ interface TodayViewProps {
   onLogWeight: (kg: number) => Promise<void>;
   onOpenPro: () => void;
   onOpenShare: () => void;
+  onPromoApplied?: () => Promise<void>;
 }
 
 export const TodayView: React.FC<TodayViewProps> = ({
@@ -38,6 +40,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onLogWeight,
   onOpenPro,
   onOpenShare,
+  onPromoApplied,
 }) => {
   const [weightInput, setWeightInput] = useState(
     String(toDisplayWeight(profile.currentWeightKg, profile.units))
@@ -45,6 +48,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const [savingWeight, setSavingWeight] = useState(false);
   const [weightSaved, setWeightSaved] = useState(false);
   const [waterUndoStack, setWaterUndoStack] = useState<number[]>([]);
+  const [refCode, setRefCode] = useState('');
+  const [refBusy, setRefBusy] = useState(false);
+  const [refMsg, setRefMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const targetCal = nutrition?.targets.calories ?? profile.calorieTarget;
   const consumedCal = nutrition?.consumed.calories ?? 0;
@@ -380,6 +386,63 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </p>
           </div>
         </div>
+      )}
+
+      {/* New User Referral / Promo Code Attribution Card */}
+      {!profile.referredByPromoCode && (!profile.redeemedPromos || profile.redeemedPromos.length === 0) && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!refCode.trim()) return;
+            setRefBusy(true);
+            setRefMsg(null);
+            try {
+              const res = await api.redeemPromo(refCode.trim());
+              triggerHaptic('success');
+              setRefMsg({ type: 'ok', text: res.message || 'Promo code applied!' });
+              setRefCode('');
+              if (onPromoApplied) await onPromoApplied();
+            } catch (err: any) {
+              triggerHaptic('error');
+              setRefMsg({ type: 'err', text: err.message });
+            } finally {
+              setRefBusy(false);
+            }
+          }}
+          className="apple-glass-card rounded-2xl p-3.5 space-y-2"
+        >
+          <div className="flex items-center space-x-2">
+            <Tag className="w-3.5 h-3.5 text-[#0071e3]" />
+            <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+              Have a promoter or referral code?
+            </span>
+          </div>
+          <div className="flex items-center space-x-2">
+            <input
+              type="text"
+              value={refCode}
+              onChange={(e) => setRefCode(e.target.value)}
+              placeholder="Enter promo code"
+              className="flex-1 apple-inset rounded-xl px-3 py-1.5 text-xs uppercase text-[#1d1d1f] dark:text-[#f5f5f7]"
+            />
+            <button
+              type="submit"
+              disabled={refBusy || !refCode.trim()}
+              className="px-3.5 py-1.5 rounded-xl apple-button-primary text-xs font-semibold disabled:opacity-50"
+            >
+              {refBusy ? '...' : 'Apply'}
+            </button>
+          </div>
+          {refMsg && (
+            <p
+              className={`text-[11px] font-medium ${
+                refMsg.type === 'ok' ? 'text-[#34c759]' : 'text-rose-500'
+              }`}
+            >
+              {refMsg.text}
+            </p>
+          )}
+        </form>
       )}
     </div>
   );

@@ -7,7 +7,7 @@ import { fileURLToPath } from "url";
 import { env } from "./config/env.js";
 import { createAdminRouter } from "./modules/admin/adminRoutes.js";
 import { createAdRouter } from "./modules/ads/adRoutes.js";
-import { AdService } from "./modules/ads/adService.js";
+import { AdService, escapeHtml } from "./modules/ads/adService.js";
 import { createRequireActiveAccess } from "./modules/auth/accessMiddleware.js";
 import { createRateLimiter } from "./modules/auth/rateLimitMiddleware.js";
 import { verifyTelegramAuth } from "./modules/auth/telegramAuth.js";
@@ -212,6 +212,126 @@ export function createApp(options: AppOptions = {}) {
   app.use("/api/payments", createPaymentRouter(paymentService));
   app.use("/api/ads", createAdRouter(adService, userService));
   app.use("/api/admin", createAdminRouter(store, adService));
+
+  // Public Client Ad Showcase Page (shareable media-kit portfolio of published NiboGym ads)
+  app.get("/showcase", async (req, res) => {
+    try {
+      const showcase = await adService.getPublicShowcase();
+      const origin = resolveCanonicalOrigin(req);
+      const botHandle = escapeHtml(showcase.botUsername.replace(/^@/, ""));
+
+      const cardsHtml =
+        showcase.ads.length === 0
+          ? `<div class="empty">No published ad campaigns are marked for showcase yet. Check back soon!</div>`
+          : showcase.ads
+              .map((ad) => {
+                const placementLabel =
+                  ad.placement === "both"
+                    ? "WebApp Banner + Telegram Broadcast"
+                    : ad.placement === "telegram_broadcast"
+                      ? "Telegram Broadcast"
+                      : "WebApp Banner";
+                const statusBadge =
+                  ad.status === "Active"
+                    ? `<span class="badge live">Live Now</span>`
+                    : `<span class="badge done">Published</span>`;
+                const sponsorBadge = ad.sponsorName
+                  ? `<span class="sponsor">${escapeHtml(ad.sponsorName)}</span>`
+                  : "";
+                const imgBlock = ad.hasImage
+                  ? `<div class="poster"><img src="${origin}/api/ads/showcase/${encodeURIComponent(ad.id)}/image" alt="${escapeHtml(ad.title)}" loading="lazy" /></div>`
+                  : "";
+                const ctaBlock = ad.ctaUrl
+                  ? `<a class="cta" href="${escapeHtml(ad.ctaUrl)}" target="_blank" rel="noopener noreferrer">Visit Campaign Offer ↗</a>`
+                  : "";
+                return `<article class="card">
+  ${imgBlock}
+  <div class="card-body">
+    <div class="badges">${statusBadge}${sponsorBadge}</div>
+    <h2>${escapeHtml(ad.title)}</h2>
+    <p class="copy">${escapeHtml(ad.adText).replace(/\n/g, "<br/>")}</p>
+    <div class="meta">
+      <span>📅 ${escapeHtml(ad.startDate)} · ${ad.durationDays}d run</span>
+      <span>📣 ${escapeHtml(placementLabel)}</span>
+      <span>🚀 ${ad.totalBroadcastsSent} blast${ad.totalBroadcastsSent === 1 ? "" : "s"} delivered</span>
+    </div>
+    ${ctaBlock}
+  </div>
+</article>`;
+              })
+              .join("\n");
+
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NiboGym · Sponsor &amp; Ad Showcase</title>
+  <meta property="og:title" content="Advertise on NiboGym · Past Campaigns &amp; Reach" />
+  <meta property="og:description" content="Explore previously published sponsor campaigns on NiboGym (${showcase.stats.totalAthletes} athletes, ${showcase.stats.campaignsDelivered} campaigns delivered)." />
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif; background:#070b14; color:#f5f5f7; padding:28px 16px 56px; }
+    .wrap { max-width:920px; margin:0 auto; }
+    .hero { background: linear-gradient(145deg, rgba(0,113,227,0.18), rgba(52,199,89,0.10)); border:1px solid rgba(255,255,255,0.10); border-radius:28px; padding:28px; margin-bottom:24px; }
+    .eyebrow { display:inline-block; font-size:11px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#60a5fa; background:rgba(0,113,227,0.18); padding:6px 12px; border-radius:999px; margin-bottom:12px; }
+    h1 { margin:0 0 8px; font-size:28px; line-height:1.15; letter-spacing:-0.02em; }
+    .sub { margin:0; color:#a1a1aa; font-size:14px; line-height:1.5; max-width:640px; }
+    .stats { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; margin-top:20px; }
+    .stat { background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.08); border-radius:18px; padding:14px; text-align:center; }
+    .stat .val { font-size:22px; font-weight:800; color:#fff; }
+    .stat .lbl { font-size:11px; color:#94a3b8; margin-top:2px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:18px; }
+    .card { background:#111827; border:1px solid rgba(255,255,255,0.09); border-radius:24px; overflow:hidden; display:flex; flex-direction:column; }
+    .poster { width:100%; aspect-ratio:16/10; background:#0b1120; overflow:hidden; }
+    .poster img { width:100%; height:100%; object-fit:cover; display:block; }
+    .card-body { padding:18px; display:flex; flex-direction:column; gap:10px; flex:1; }
+    .badges { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+    .badge { font-size:10px; font-weight:700; padding:4px 9px; border-radius:999px; text-transform:uppercase; letter-spacing:0.04em; }
+    .badge.live { background:rgba(52,199,89,0.18); color:#34c759; }
+    .badge.done { background:rgba(96,165,250,0.18); color:#60a5fa; }
+    .sponsor { font-size:11px; font-weight:600; color:#fbbf24; background:rgba(245,158,11,0.14); padding:4px 9px; border-radius:999px; }
+    h2 { margin:0; font-size:17px; line-height:1.3; }
+    .copy { margin:0; font-size:13px; color:#cbd5e1; line-height:1.5; }
+    .meta { margin-top:auto; padding-top:10px; border-top:1px solid rgba(255,255,255,0.07); display:flex; flex-wrap:wrap; gap:8px 12px; font-size:11px; color:#94a3b8; }
+    .cta { display:inline-block; text-align:center; background:#0071e3; color:#fff; text-decoration:none; font-size:12px; font-weight:700; padding:10px 14px; border-radius:12px; margin-top:4px; }
+    .empty { background:#111827; border:1px dashed rgba(255,255,255,0.15); border-radius:20px; padding:36px; text-align:center; color:#94a3b8; font-size:14px; }
+    .pitch { margin-top:28px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.09); border-radius:24px; padding:22px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; }
+    .pitch h3 { margin:0 0 4px; font-size:17px; }
+    .pitch p { margin:0; font-size:13px; color:#94a3b8; }
+    .pitch a { background:linear-gradient(135deg,#0071e3,#34c759); color:#fff; text-decoration:none; font-weight:700; font-size:13px; padding:12px 20px; border-radius:999px; }
+    @media (max-width: 520px) { .stats { grid-template-columns:1fr; } h1 { font-size:23px; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section class="hero">
+      <div class="eyebrow">NiboGym · Sponsor Portfolio</div>
+      <h1>Published Ads &amp; Sponsor Campaigns</h1>
+      <p class="sub">Reach active Ethiopian &amp; Telegram gym athletes daily with in-app sponsor banners and direct Telegram broadcasts in Addis Ababa Time (EAT).</p>
+      <div class="stats">
+        <div class="stat"><div class="val">${showcase.stats.totalAthletes}</div><div class="lbl">Registered Athletes</div></div>
+        <div class="stat"><div class="val">${showcase.stats.campaignsDelivered}</div><div class="lbl">Showcased Campaigns</div></div>
+        <div class="stat"><div class="val">${showcase.stats.totalBlastsSent}</div><div class="lbl">Campaign Blasts Sent</div></div>
+      </div>
+    </section>
+    <section class="grid">${cardsHtml}</section>
+    <section class="pitch">
+      <div>
+        <h3>Want your brand featured on NiboGym?</h3>
+        <p>Run WebApp banners + direct Telegram broadcasts with scheduled EAT delivery slots.</p>
+      </div>
+      <a href="https://t.me/${botHandle}" target="_blank" rel="noopener noreferrer">Open @${botHandle} on Telegram</a>
+    </section>
+  </div>
+</body>
+</html>`);
+    } catch (err: any) {
+      res.status(500).send("Unable to load NiboGym showcase right now.");
+    }
+  });
 
   // Serve built frontend in production (Render single-service deployment)
   const frontendDist = path.resolve(__dirname, "../../frontend/dist");

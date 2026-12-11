@@ -1,6 +1,7 @@
 import * as crypto from "crypto";
 import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
+import { env } from "../../config/env.js";
 import type { NiboStore } from "../../services/datastore/types.js";
 import type { AdCampaign, CommunityFoodSubmission, PromoCode } from "../../types/domain.js";
 import {
@@ -22,19 +23,27 @@ const createPromoSchema = z.object({
   value: z.number().min(1).max(365),
   targetPlan: z.enum(["pro", "premium", "both"]).default("both"),
   maxUses: z.number().int().min(1).max(10000),
+  promoterName: z.string().trim().max(80).optional(),
+  payoutPerUseEtb: z.number().min(0).max(10000).optional(),
   validDays: z.number().min(1).max(365).optional(),
   expiresAt: z.string().optional(),
   notes: z.string().max(300).optional(),
   broadcastNow: z.boolean().optional(),
 });
 
+const patchPromoStatusSchema = z.object({
+  active: z.boolean(),
+});
+
 const createAdSchema = z.object({
   title: z.string().trim().min(2).max(120),
+  sponsorName: z.string().trim().max(80).optional(),
   adText: z.string().trim().min(2).max(2000),
   imageUrl: optionalUrl,
   ctaUrl: optionalUrl,
   contractUrl: optionalUrl,
   placement: z.enum(["both", "webapp_banner", "telegram_broadcast"]).default("both"),
+  showcase: z.boolean().optional(),
   startDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -46,7 +55,11 @@ const createAdSchema = z.object({
 });
 
 const patchAdStatusSchema = z.object({
-  status: z.enum(["Scheduled", "Active", "Paused", "Sent"]),
+  status: z.enum(["Scheduled", "Active", "Paused", "Sent", "Archived"]),
+});
+
+const patchAdShowcaseSchema = z.object({
+  showcase: z.boolean(),
 });
 
 const adminCreateFoodSchema = z.object({
@@ -113,6 +126,7 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
 
       res.json({
         success: true,
+        botUsername: env.TELEGRAM_BOT_USERNAME || "NiboGymBot",
         eatNow: getEatParts(Date.now()),
         stats,
         promos,
@@ -167,6 +181,11 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
         targetPlan: d.targetPlan,
         maxUses: d.maxUses,
         currentUses: 0,
+        promoterName: d.promoterName?.trim() || "",
+        payoutPerUseEtb: Math.max(0, d.payoutPerUseEtb ?? 0),
+        paidConversions: 0,
+        totalOwedEtb: 0,
+        usedBySummary: "",
         expiresAt,
         active: true,
         notes: d.notes?.trim() || "",
@@ -194,6 +213,24 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
       }
       const result = await adService.broadcastPromoToUsers(promo);
       res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.patch("/promos/:id/status", async (req, res) => {
+    try {
+      const parsed = patchPromoStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ success: false, error: "Invalid active boolean" });
+      }
+      const promos = await store.listPromos();
+      const promo = promos.find((p) => p.id === req.params.id);
+      if (!promo) {
+        return res.status(404).json({ success: false, error: "Promo code not found." });
+      }
+      const updated = await store.upsertPromo({ ...promo, active: parsed.data.active });
+      res.json({ success: true, promo: updated });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
@@ -247,12 +284,14 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
       const ad: AdCampaign = {
         id: `ad_${crypto.randomUUID().slice(0, 8)}`,
         title: d.title,
+        sponsorName: d.sponsorName?.trim() || "",
         adText: d.adText,
         imageUrl: d.imageUrl?.trim() || "",
         ctaUrl: d.ctaUrl?.trim() || "",
         contractUrl: d.contractUrl?.trim() || "",
         placement: d.placement,
         status: d.deployNow ? "Active" : "Scheduled",
+        showcase: d.showcase ?? true,
         startDate,
         durationDays,
         timesPerDay,
@@ -292,6 +331,24 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
         return res.status(404).json({ success: false, error: "Ad campaign not found." });
       }
       const updated = await store.upsertAd({ ...ad, status: parsed.data.status });
+      res.json({ success: true, ad: updated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.patch("/ads/:id/showcase", async (req, res) => {
+    try {
+      const parsed = patchAdShowcaseSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ success: false, error: "Invalid showcase flag" });
+      }
+      const ads = await store.listAds();
+      const ad = ads.find((a) => a.id === req.params.id);
+      if (!ad) {
+        return res.status(404).json({ success: false, error: "Ad campaign not found." });
+      }
+      const updated = await store.upsertAd({ ...ad, showcase: parsed.data.showcase });
       res.json({ success: true, ad: updated });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
