@@ -3,6 +3,8 @@ import { ResilientNotionClient } from "../../modules/notion/notionClient.js";
 import type {
   AdCampaign,
   BodyMetric,
+  CommunityFoodStatus,
+  CommunityFoodSubmission,
   DailyTargetSnapshot,
   Exercise,
   FoodItem,
@@ -28,6 +30,7 @@ export interface NotionDatabaseIds {
   paymentsDbId: string;
   promosDbId?: string | undefined;
   adsDbId?: string | undefined;
+  customFoodsRefDbId?: string | undefined;
 }
 
 const DEFAULT_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes so manual Notion edits sync quickly
@@ -97,8 +100,10 @@ export class NotionStore implements NiboStore {
   private snapshotCache = new Map<string, CachedEntry<{ pageId: string; data: DailyTargetSnapshot }>>();
   private promosCache: CachedEntry<PromoCode[]> | null = null;
   private adsCache: CachedEntry<AdCampaign[]> | null = null;
+  private communityFoodsCache: CachedEntry<CommunityFoodSubmission[]> | null = null;
   private fallbackPromos: PromoCode[] = [];
   private fallbackAds: AdCampaign[] = [];
+  private fallbackCommunityFoods: CommunityFoodSubmission[] = [];
 
   constructor(notion: ResilientNotionClient, dbs: NotionDatabaseIds, ttlMs = DEFAULT_CACHE_TTL_MS) {
     this.notion = notion;
@@ -1135,6 +1140,106 @@ export class NotionStore implements NiboStore {
     }
     try {
       await this.notion.updatePage({ page_id: adId, archived: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private mapCommunityFoodPage(page: any): CommunityFoodSubmission {
+    const p = page.properties || {};
+    return {
+      id: page.id,
+      name: getTitle(p["Name"]) || "",
+      brand: getText(p["Brand"]) || undefined,
+      submittedByName: getText(p["Submitted By"]) || "Athlete",
+      submittedByTelegramId: Number(getText(p["Telegram ID"])) || 0,
+      servingSize: getNum(p["Serving Size"], 100),
+      servingUnit: getText(p["Serving Unit"]) || "g",
+      calories: getNum(p["Calories"], 0),
+      proteinG: getNum(p["Protein (g)"], 0),
+      carbsG: getNum(p["Carbs (g)"], 0),
+      fatG: getNum(p["Fat (g)"], 0),
+      status: (getSelect(p["Status"], "Pending Review") as CommunityFoodStatus) || "Pending Review",
+      createdAt: getDate(p["Created At"]) || page.created_time || new Date().toISOString(),
+    };
+  }
+
+  async listCommunityFoods(status?: CommunityFoodStatus): Promise<CommunityFoodSubmission[]> {
+    if (!this.dbs.customFoodsRefDbId) {
+      const list = [...this.fallbackCommunityFoods].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      return status ? list.filter((f) => f.status === status) : list;
+    }
+    if (!this.communityFoodsCache || Date.now() - this.communityFoodsCache.fetchedAt > 30_000) {
+      const pages = await this.notion.queryAllPages(this.dbs.customFoodsRefDbId, {
+        sorts: [{ property: "Created At", direction: "descending" }],
+      });
+      const foods = pages
+        .filter((pg) => {
+          const p = pg.properties || {};
+          return Boolean(getTitle(p["Name"]).trim());
+        })
+        .map((pg) => this.mapCommunityFoodPage(pg));
+      this.communityFoodsCache = { fetchedAt: Date.now(), value: foods };
+    }
+    const all = this.communityFoodsCache.value;
+    return status ? all.filter((f) => f.status === status) : all;
+  }
+
+  async upsertCommunityFood(food: CommunityFoodSubmission): Promise<CommunityFoodSubmission> {
+    this.communityFoodsCache = null;
+    if (!this.dbs.customFoodsRefDbId) {
+      const idx = this.fallbackCommunityFoods.findIndex((f) => f.id === food.id);
+      if (idx >= 0) this.fallbackCommunityFoods[idx] = food;
+      else this.fallbackCommunityFoods.push(food);
+      return food;
+    }
+
+    const properties: any = {
+      Name: { title: toRichTextChunks(food.name) },
+      Brand: { rich_text: toRichTextChunks(food.brand || "") },
+      "Submitted By": { rich_text: toRichTextChunks(food.submittedByName) },
+      "Telegram ID": { rich_text: toRichTextChunks(String(food.submittedByTelegramId || "")) },
+      "Serving Size": { number: food.servingSize },
+      "Serving Unit": { rich_text: toRichTextChunks(food.servingUnit) },
+      Calories: { number: food.calories },
+      "Protein (g)": { number: food.proteinG },
+      "Carbs (g)": { number: food.carbsG },
+      "Fat (g)": { number: food.fatG },
+      Status: { select: { name: food.status } },
+      "Created At": { date: { start: food.createdAt } },
+    };
+
+    const existing =
+      food.id && !food.id.startsWith("cf_")
+        ? (await this.listCommunityFoods()).find((f) => f.id === food.id)
+        : null;
+
+    this.communityFoodsCache = null;
+    if (existing) {
+      await this.notion.updatePage({ page_id: existing.id, properties });
+      return food;
+    }
+
+    const created = await this.notion.createPage({
+      parent: { database_id: this.dbs.customFoodsRefDbId },
+      properties,
+    });
+    return { ...food, id: created.id };
+  }
+
+  async deleteCommunityFood(foodId: string): Promise<boolean> {
+    this.communityFoodsCache = null;
+    if (!this.dbs.customFoodsRefDbId) {
+      const idx = this.fallbackCommunityFoods.findIndex((f) => f.id === foodId);
+      if (idx === -1) return false;
+      this.fallbackCommunityFoods.splice(idx, 1);
+      return true;
+    }
+    try {
+      await this.notion.updatePage({ page_id: foodId, archived: true });
       return true;
     } catch {
       return false;

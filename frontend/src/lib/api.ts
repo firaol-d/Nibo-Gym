@@ -309,6 +309,22 @@ export interface AdCampaignItem {
   createdAt: string;
 }
 
+export interface CommunityFoodItem {
+  id: string;
+  name: string;
+  brand?: string;
+  submittedByName: string;
+  submittedByTelegramId: number;
+  servingSize: number;
+  servingUnit: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  status: 'Pending Review' | 'Approved' | 'Rejected';
+  createdAt: string;
+}
+
 export interface AdminOverviewResponse {
   eatNow?: {
     dateStr: string;
@@ -323,6 +339,7 @@ export interface AdminOverviewResponse {
   };
   promos: PromoCodeItem[];
   ads: AdCampaignItem[];
+  communityFoods: CommunityFoodItem[];
 }
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '';
@@ -585,4 +602,28 @@ export const api = {
     }),
   adminDeleteAd: (id: string) =>
     request<{ success: boolean }>(`/api/admin/ads/${id}`, { method: 'DELETE' }),
+  adminCreatePublicFood: (data: {
+    name: string;
+    brand?: string;
+    servingSize: number;
+    servingUnit: string;
+    calories: number;
+    proteinG: number;
+    carbsG: number;
+    fatG: number;
+  }) =>
+    request<{ success: boolean; food: CommunityFoodItem }>('/api/admin/foods', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  adminUpdateCommunityFood: (
+    id: string,
+    status: CommunityFoodItem['status']
+  ) =>
+    request<{ success: boolean; food: CommunityFoodItem }>(`/api/admin/foods/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  adminDeleteCommunityFood: (id: string) =>
+    request<{ success: boolean }>(`/api/admin/foods/${id}`, { method: 'DELETE' }),
 };

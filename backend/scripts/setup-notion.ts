@@ -345,6 +345,29 @@ async function run() {
     "Created At": { date: {} },
   });
 
+  const customFoodsRefDb = await createDb("NiboGym · Custom Foods Reference", {
+    Name: { title: {} },
+    Brand: { rich_text: {} },
+    "Submitted By": { rich_text: {} },
+    "Telegram ID": { rich_text: {} },
+    "Serving Size": { number: { format: "number" } },
+    "Serving Unit": { rich_text: {} },
+    Calories: { number: { format: "number" } },
+    "Protein (g)": { number: { format: "number" } },
+    "Carbs (g)": { number: { format: "number" } },
+    "Fat (g)": { number: { format: "number" } },
+    Status: {
+      select: {
+        options: [
+          { name: "Pending Review", color: "yellow" },
+          { name: "Approved", color: "green" },
+          { name: "Rejected", color: "red" },
+        ],
+      },
+    },
+    "Created At": { date: {} },
+  });
+
   console.log("🔗 Linking relational properties to Users...");
   const usersDsId = await getDataSourceId(usersDb.id, usersDb.dataSourceId);
   const routinesDsId = await getDataSourceId(routinesDb.id, routinesDb.dataSourceId);
@@ -387,6 +410,7 @@ async function run() {
     NOTION_PAYMENTS_DB_ID: paymentsDb.id,
     NOTION_PROMOS_DB_ID: promosDb.id,
     NOTION_ADS_DB_ID: adsDb.id,
+    NOTION_CUSTOM_FOODS_DB_ID: customFoodsRefDb.id,
   };
 
   updateEnvFile(generatedVars);
@@ -399,7 +423,7 @@ async function run() {
 
   const outPath = path.resolve(__dirname, "../../.env.generated");
   fs.writeFileSync(outPath, envBlock, "utf8");
-  console.log("✅ All 10 NiboGym Notion databases created, linked, and saved to .env!");
+  console.log("✅ All 11 NiboGym Notion databases created, linked, and saved to .env!");
   console.log(envBlock);
 }
 

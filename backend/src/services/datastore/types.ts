@@ -1,6 +1,8 @@
 import type {
   AdCampaign,
   BodyMetric,
+  CommunityFoodStatus,
+  CommunityFoodSubmission,
   DailyTargetSnapshot,
   Exercise,
   FoodItem,
@@ -76,4 +78,9 @@ export interface NiboStore {
   listAds(): Promise<AdCampaign[]>;
   upsertAd(ad: AdCampaign): Promise<AdCampaign>;
   deleteAd(adId: string): Promise<boolean>;
+
+  // Community Custom Foods Reference (Global Admin-Curated Catalog)
+  listCommunityFoods(status?: CommunityFoodStatus): Promise<CommunityFoodSubmission[]>;
+  upsertCommunityFood(food: CommunityFoodSubmission): Promise<CommunityFoodSubmission>;
+  deleteCommunityFood(foodId: string): Promise<boolean>;
 }

@@ -226,3 +226,21 @@ export interface AdCampaign {
   expiresAt?: string | null | undefined; // ISO datetime (UTC) when ad expires
   createdAt: string;
 }
+
+export type CommunityFoodStatus = "Pending Review" | "Approved" | "Rejected";
+
+export interface CommunityFoodSubmission {
+  id: string;
+  name: string;
+  brand?: string | undefined;
+  submittedByName: string;
+  submittedByTelegramId: number;
+  servingSize: number;
+  servingUnit: string;
+  calories: number;
+  proteinG: number;
+  carbsG: number;
+  fatG: number;
+  status: CommunityFoodStatus;
+  createdAt: string;
+}

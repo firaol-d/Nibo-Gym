@@ -200,6 +200,41 @@ async function run() {
     console.log("✅ Updated NiboGym · Ads & Sponsors schema with EAT schedule properties");
   }
 
+  if (!extractNotionId(process.env.NOTION_CUSTOM_FOODS_DB_ID)) {
+    const refDb: any = await notion.databases.create({
+      parent: { type: "page_id", page_id: parentPageId! },
+      title: [{ type: "text", text: { content: "NiboGym · Custom Foods Reference" } }],
+      initial_data_source: {
+        properties: {
+          Name: { title: {} },
+          Brand: { rich_text: {} },
+          "Submitted By": { rich_text: {} },
+          "Telegram ID": { rich_text: {} },
+          "Serving Size": { number: { format: "number" } },
+          "Serving Unit": { rich_text: {} },
+          Calories: { number: { format: "number" } },
+          "Protein (g)": { number: { format: "number" } },
+          "Carbs (g)": { number: { format: "number" } },
+          "Fat (g)": { number: { format: "number" } },
+          Status: {
+            select: {
+              options: [
+                { name: "Pending Review", color: "yellow" },
+                { name: "Approved", color: "green" },
+                { name: "Rejected", color: "red" },
+              ],
+            },
+          },
+          "Created At": { date: {} },
+        },
+      },
+    } as any);
+    updates.NOTION_CUSTOM_FOODS_DB_ID = refDb.id;
+    console.log(`✅ Created NiboGym · Custom Foods Reference (${refDb.id})`);
+  } else {
+    console.log("ℹ️ NOTION_CUSTOM_FOODS_DB_ID already set, skipping creation.");
+  }
+
   if (Object.keys(updates).length > 0) {
     updateEnvFile(updates);
     console.log("✅ Saved new database IDs to .env:", updates);

@@ -4,6 +4,8 @@ import { SEEDED_EXERCISES, SEEDED_FOODS } from "../../data/seedCatalog.js";
 import type {
   AdCampaign,
   BodyMetric,
+  CommunityFoodStatus,
+  CommunityFoodSubmission,
   DailyTargetSnapshot,
   Exercise,
   FoodItem,
@@ -30,6 +32,7 @@ interface JsonDatabaseState {
   payments: ProPayment[];
   promos: PromoCode[];
   ads: AdCampaign[];
+  communityFoods: CommunityFoodSubmission[];
 }
 
 const EMPTY_STATE: JsonDatabaseState = {
@@ -45,6 +48,7 @@ const EMPTY_STATE: JsonDatabaseState = {
   payments: [],
   promos: [],
   ads: [],
+  communityFoods: [],
 };
 
 export class JsonStore implements NiboStore {
@@ -383,6 +387,32 @@ export class JsonStore implements NiboStore {
     const idx = this.state.ads.findIndex((a) => a.id === adId);
     if (idx === -1) return false;
     this.state.ads.splice(idx, 1);
+    this.persist();
+    return true;
+  }
+
+  async listCommunityFoods(status?: CommunityFoodStatus): Promise<CommunityFoodSubmission[]> {
+    const list = [...this.state.communityFoods].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+    return status ? list.filter((f) => f.status === status) : list;
+  }
+
+  async upsertCommunityFood(food: CommunityFoodSubmission): Promise<CommunityFoodSubmission> {
+    const idx = this.state.communityFoods.findIndex((f) => f.id === food.id);
+    if (idx >= 0) {
+      this.state.communityFoods[idx] = food;
+    } else {
+      this.state.communityFoods.push(food);
+    }
+    this.persist();
+    return food;
+  }
+
+  async deleteCommunityFood(foodId: string): Promise<boolean> {
+    const idx = this.state.communityFoods.findIndex((f) => f.id === foodId);
+    if (idx === -1) return false;
+    this.state.communityFoods.splice(idx, 1);
     this.persist();
     return true;
   }

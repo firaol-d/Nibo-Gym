@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Calendar,
+  Check,
   Clock,
   ExternalLink,
   Loader2,
@@ -12,6 +13,8 @@ import {
   ShieldCheck,
   Tag,
   Trash2,
+  UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import { api, type AdminOverviewResponse } from '../lib/api';
 import { triggerHaptic } from '../lib/telegram';
@@ -68,6 +71,15 @@ export const AdminView: React.FC = () => {
   const [adTimesPerDay, setAdTimesPerDay] = useState(3);
   const [adDailyTimes, setAdDailyTimes] = useState<string[]>(() => getDefaultEatTimes(3));
   const [adDeployNow, setAdDeployNow] = useState(false);
+
+  // Admin Public Food form state
+  const [cfName, setCfName] = useState('');
+  const [cfSize, setCfSize] = useState('100');
+  const [cfUnit, setCfUnit] = useState('g');
+  const [cfCal, setCfCal] = useState('');
+  const [cfPro, setCfPro] = useState('');
+  const [cfCarb, setCfCarb] = useState('');
+  const [cfFat, setCfFat] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -691,6 +703,231 @@ export const AdminView: React.FC = () => {
           ))}
           {data?.ads.length === 0 && (
             <p className="text-xs text-[#86868b] text-center py-2">No ad campaigns yet.</p>
+          )}
+        </div>
+      </div>
+
+      {/* Community Custom Foods Reference (Approve to Global Food Catalog) */}
+      <div className="apple-glass-card rounded-3xl p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <UtensilsCrossed className="w-4 h-4 text-[#34c759]" />
+            <h3 className="text-sm font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+              Custom Foods Reference (Notion)
+            </h3>
+          </div>
+          <span className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6]">
+            {data?.communityFoods?.filter((f) => f.status === 'Pending Review').length ?? 0} pending
+          </span>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!cfName.trim()) return;
+            setBusy(true);
+            setMsg(null);
+            try {
+              const res = await api.adminCreatePublicFood({
+                name: cfName.trim(),
+                servingSize: parseFloat(cfSize) || 100,
+                servingUnit: cfUnit.trim() || 'g',
+                calories: parseFloat(cfCal) || 0,
+                proteinG: parseFloat(cfPro) || 0,
+                carbsG: parseFloat(cfCarb) || 0,
+                fatG: parseFloat(cfFat) || 0,
+              });
+              triggerHaptic('success');
+              setMsg({
+                type: 'ok',
+                text: `"${res.food.name}" added to Notion Custom Foods & published to all users!`,
+              });
+              setCfName('');
+              setCfCal('');
+              setCfPro('');
+              setCfCarb('');
+              setCfFat('');
+              await load();
+            } catch (err: any) {
+              setMsg({ type: 'err', text: err.message });
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="apple-inset rounded-2xl p-3 space-y-2"
+        >
+          <div className="text-[11px] font-semibold text-[#6e6e73] dark:text-[#a1a1a6]">
+            Add Verified Food Directly to Public Catalog
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <input
+              type="text"
+              required
+              value={cfName}
+              onChange={(e) => setCfName(e.target.value)}
+              placeholder="Food name (e.g. Teff Injera)"
+              className="col-span-2 bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 text-xs border border-black/10 dark:border-white/10"
+            />
+            <div className="flex space-x-1">
+              <input
+                type="number"
+                value={cfSize}
+                onChange={(e) => setCfSize(e.target.value)}
+                placeholder="100"
+                className="w-1/2 bg-white dark:bg-[#1c1c1e] rounded-xl px-2 py-1.5 text-xs border border-black/10 dark:border-white/10"
+              />
+              <input
+                type="text"
+                value={cfUnit}
+                onChange={(e) => setCfUnit(e.target.value)}
+                placeholder="g"
+                className="w-1/2 bg-white dark:bg-[#1c1c1e] rounded-xl px-2 py-1.5 text-xs border border-black/10 dark:border-white/10"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-2">
+            <input
+              type="number"
+              required
+              value={cfCal}
+              onChange={(e) => setCfCal(e.target.value)}
+              placeholder="kcal"
+              className="bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 text-xs border border-black/10 dark:border-white/10"
+            />
+            <input
+              type="number"
+              step="0.1"
+              required
+              value={cfPro}
+              onChange={(e) => setCfPro(e.target.value)}
+              placeholder="P (g)"
+              className="bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 text-xs border border-black/10 dark:border-white/10"
+            />
+            <input
+              type="number"
+              step="0.1"
+              required
+              value={cfCarb}
+              onChange={(e) => setCfCarb(e.target.value)}
+              placeholder="C (g)"
+              className="bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 text-xs border border-black/10 dark:border-white/10"
+            />
+            <input
+              type="number"
+              step="0.1"
+              required
+              value={cfFat}
+              onChange={(e) => setCfFat(e.target.value)}
+              placeholder="F (g)"
+              className="bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 text-xs border border-black/10 dark:border-white/10"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={busy || !cfName.trim()}
+            className="w-full py-2 rounded-xl apple-button-primary text-xs font-semibold flex items-center justify-center space-x-1 disabled:opacity-50"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Save &amp; Publish Public Food</span>
+          </button>
+        </form>
+
+        <div className="space-y-2">
+          {(data?.communityFoods || []).map((cf) => (
+            <div
+              key={cf.id}
+              className="apple-inset rounded-2xl p-3 flex items-center justify-between gap-2"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center space-x-2">
+                  <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                    {cf.name}
+                  </span>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                      cf.status === 'Approved'
+                        ? 'bg-[#34c759]/15 text-[#34c759]'
+                        : cf.status === 'Rejected'
+                          ? 'bg-rose-500/15 text-rose-500'
+                          : 'bg-amber-500/15 text-amber-500'
+                    }`}
+                  >
+                    {cf.status}
+                  </span>
+                </div>
+                <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6] mt-0.5">
+                  {cf.servingSize} {cf.servingUnit} · {cf.calories} kcal · P {cf.proteinG}g · C{' '}
+                  {cf.carbsG}g · F {cf.fatG}g · by {cf.submittedByName}
+                </div>
+              </div>
+              <div className="flex items-center space-x-1 shrink-0">
+                {cf.status !== 'Approved' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.adminUpdateCommunityFood(cf.id, 'Approved');
+                        triggerHaptic('success');
+                        setMsg({
+                          type: 'ok',
+                          text: `Approved "${cf.name}" — now visible to all users in Fuel!`,
+                        });
+                        await load();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    title="Approve & Add to Public Food List"
+                    className="p-1.5 rounded-xl bg-[#34c759]/15 text-[#34c759]"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {cf.status !== 'Rejected' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.adminUpdateCommunityFood(cf.id, 'Rejected');
+                        await load();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    title="Reject from public list"
+                    className="p-1.5 rounded-xl bg-amber-500/15 text-amber-500"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.adminDeleteCommunityFood(cf.id);
+                      await load();
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  title="Delete"
+                  className="p-1.5 rounded-xl bg-rose-500/10 text-rose-500"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+          {(!data?.communityFoods || data.communityFoods.length === 0) && (
+            <p className="text-xs text-[#86868b] text-center py-2">
+              User-created custom foods will appear here for review &amp; reference.
+            </p>
           )}
         </div>
       </div>

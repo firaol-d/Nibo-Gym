@@ -28,8 +28,38 @@ export function shiftIsoDate(dateStr: string, deltaDays: number): string {
 export class NutritionService {
   constructor(private store: NiboStore, private userService: UserService) {}
 
+  private async listAllAvailableFoods(telegramId: number): Promise<FoodItem[]> {
+    const [personalAndSeeded, approvedCommunity] = await Promise.all([
+      this.store.listFoods(telegramId),
+      this.store.listCommunityFoods("Approved").catch(() => []),
+    ]);
+
+    const seenNames = new Set(personalAndSeeded.map((f) => f.name.trim().toLowerCase()));
+    const publicExtras: FoodItem[] = [];
+    for (const cf of approvedCommunity) {
+      const key = cf.name.trim().toLowerCase();
+      if (!key || seenNames.has(key)) continue;
+      seenNames.add(key);
+      publicExtras.push({
+        id: `cf-${cf.id}`,
+        telegramId: null,
+        name: cf.name,
+        brand: cf.brand || "Community Verified",
+        servingSize: cf.servingSize,
+        servingUnit: cf.servingUnit,
+        calories: cf.calories,
+        proteinG: cf.proteinG,
+        carbsG: cf.carbsG,
+        fatG: cf.fatG,
+        isCustom: false,
+      });
+    }
+
+    return [...personalAndSeeded, ...publicExtras];
+  }
+
   async searchFoods(telegramId: number, query?: string, includeExternal = false): Promise<FoodItem[]> {
-    const foods = await this.store.listFoods(telegramId);
+    const foods = await this.listAllAvailableFoods(telegramId);
     const localMatches =
       !query || !query.trim()
         ? foods
@@ -51,7 +81,7 @@ export class NutritionService {
   }
 
   async logNaturalText(tgUser: TelegramUser, text: string, date = todayIsoDate()) {
-    const foods = await this.store.listFoods(tgUser.id);
+    const foods = await this.listAllAvailableFoods(tgUser.id);
     const parsed = parseNaturalFoodInput(text, foods);
     const logged: NutritionLog[] = [];
     for (const item of parsed.items) {
@@ -83,6 +113,7 @@ export class NutritionService {
       proteinG: number;
       carbsG: number;
       fatG: number;
+      submittedByName?: string | undefined;
     }
   ): Promise<FoodItem> {
     const food: FoodItem = {
@@ -98,7 +129,39 @@ export class NutritionService {
       fatG: Math.round(input.fatG * 10) / 10,
       isCustom: true,
     };
-    return this.store.createFood(food);
+    const saved = await this.store.createFood(food);
+
+    // Log into global Custom Foods Reference database in Notion for admin review & future reference
+    try {
+      const existingRefs = await this.store.listCommunityFoods();
+      const duplicate = existingRefs.find(
+        (cf) =>
+          cf.name.trim().toLowerCase() === saved.name.toLowerCase() &&
+          cf.calories === saved.calories &&
+          (cf.status === "Approved" || cf.submittedByTelegramId === telegramId)
+      );
+      if (!duplicate) {
+        await this.store.upsertCommunityFood({
+          id: `cf_${crypto.randomUUID().slice(0, 8)}`,
+          name: saved.name,
+          brand: saved.brand,
+          submittedByName: input.submittedByName?.trim() || `User ${telegramId}`,
+          submittedByTelegramId: telegramId,
+          servingSize: saved.servingSize,
+          servingUnit: saved.servingUnit,
+          calories: saved.calories,
+          proteinG: saved.proteinG,
+          carbsG: saved.carbsG,
+          fatG: saved.fatG,
+          status: "Pending Review",
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } catch {
+      // Never block user's personal custom food creation if reference log fails
+    }
+
+    return saved;
   }
 
   async listSavedMeals(telegramId: number): Promise<SavedMeal[]> {

@@ -2,7 +2,7 @@ import * as crypto from "crypto";
 import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import type { NiboStore } from "../../services/datastore/types.js";
-import type { AdCampaign, PromoCode } from "../../types/domain.js";
+import type { AdCampaign, CommunityFoodSubmission, PromoCode } from "../../types/domain.js";
 import {
   addDaysToDateStr,
   eatDateTimeToUtcIso,
@@ -49,6 +49,28 @@ const patchAdStatusSchema = z.object({
   status: z.enum(["Scheduled", "Active", "Paused", "Sent"]),
 });
 
+const adminCreateFoodSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  brand: z.string().trim().max(80).optional(),
+  servingSize: z.number().positive().max(2000).default(100),
+  servingUnit: z.string().trim().min(1).max(30).default("g"),
+  calories: z.number().min(0).max(5000),
+  proteinG: z.number().min(0).max(500),
+  carbsG: z.number().min(0).max(500),
+  fatG: z.number().min(0).max(500),
+});
+
+const patchCommunityFoodSchema = z.object({
+  status: z.enum(["Pending Review", "Approved", "Rejected"]),
+  name: z.string().trim().min(1).max(120).optional(),
+  servingSize: z.number().positive().max(2000).optional(),
+  servingUnit: z.string().trim().min(1).max(30).optional(),
+  calories: z.number().min(0).max(5000).optional(),
+  proteinG: z.number().min(0).max(500).optional(),
+  carbsG: z.number().min(0).max(500).optional(),
+  fatG: z.number().min(0).max(500).optional(),
+});
+
 function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   if (!req.telegramUser) {
     return res.status(401).json({ success: false, error: "Unauthorized" });
@@ -66,10 +88,11 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
 
   router.get("/overview", async (_req, res) => {
     try {
-      const [users, promos, ads] = await Promise.all([
+      const [users, promos, ads, communityFoods] = await Promise.all([
         store.listAllUsers(),
         store.listPromos(),
         store.listAds(),
+        store.listCommunityFoods(),
       ]);
 
       const stats = {
@@ -94,6 +117,7 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
         stats,
         promos,
         ads,
+        communityFoods,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
@@ -289,6 +313,90 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
       const deleted = await store.deleteAd(req.params.id);
       if (!deleted) {
         return res.status(404).json({ success: false, error: "Ad campaign not found." });
+      }
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // Community Custom Foods Reference Catalog (Review / Publish / Add / Delete)
+  router.get("/foods", async (_req, res) => {
+    try {
+      const communityFoods = await store.listCommunityFoods();
+      res.json({ success: true, communityFoods });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.post("/foods", async (req: AuthenticatedRequest, res) => {
+    try {
+      const parsed = adminCreateFoodSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid food fields",
+          details: parsed.error.issues,
+        });
+      }
+      const d = parsed.data;
+      const entry: CommunityFoodSubmission = {
+        id: `cf_${crypto.randomUUID().slice(0, 8)}`,
+        name: d.name,
+        brand: d.brand || undefined,
+        submittedByName: `Admin (${req.telegramUser?.firstName || "Owner"})`,
+        submittedByTelegramId: req.telegramUser?.id || 0,
+        servingSize: d.servingSize,
+        servingUnit: d.servingUnit,
+        calories: Math.round(d.calories),
+        proteinG: Math.round(d.proteinG * 10) / 10,
+        carbsG: Math.round(d.carbsG * 10) / 10,
+        fatG: Math.round(d.fatG * 10) / 10,
+        status: "Approved",
+        createdAt: new Date().toISOString(),
+      };
+      const saved = await store.upsertCommunityFood(entry);
+      res.status(201).json({ success: true, food: saved });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.patch("/foods/:id", async (req, res) => {
+    try {
+      const parsed = patchCommunityFoodSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ success: false, error: "Invalid food update" });
+      }
+      const list = await store.listCommunityFoods();
+      const existing = list.find((f) => f.id === req.params.id);
+      if (!existing) {
+        return res.status(404).json({ success: false, error: "Custom food submission not found." });
+      }
+      const d = parsed.data;
+      const updated = await store.upsertCommunityFood({
+        ...existing,
+        status: d.status,
+        name: d.name ?? existing.name,
+        servingSize: d.servingSize ?? existing.servingSize,
+        servingUnit: d.servingUnit ?? existing.servingUnit,
+        calories: d.calories !== undefined ? Math.round(d.calories) : existing.calories,
+        proteinG: d.proteinG !== undefined ? Math.round(d.proteinG * 10) / 10 : existing.proteinG,
+        carbsG: d.carbsG !== undefined ? Math.round(d.carbsG * 10) / 10 : existing.carbsG,
+        fatG: d.fatG !== undefined ? Math.round(d.fatG * 10) / 10 : existing.fatG,
+      });
+      res.json({ success: true, food: updated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.delete("/foods/:id", async (req, res) => {
+    try {
+      const deleted = await store.deleteCommunityFood(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ success: false, error: "Custom food submission not found." });
       }
       res.json({ success: true });
     } catch (err: any) {

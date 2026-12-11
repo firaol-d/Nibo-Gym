@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { createRateLimiter } from "../auth/rateLimitMiddleware.js";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
 import type { NutritionService } from "./nutritionService.js";
 
@@ -52,6 +53,12 @@ const waterSchema = z.object({
 export function createNutritionRouter(nutritionService: NutritionService) {
   const router = Router();
   router.use(verifyTelegramAuth);
+  const foodCreateLimiter = createRateLimiter({
+    windowMs: 5 * 60_000,
+    max: 30,
+    keyBy: "userOrIp",
+    message: "Too many custom foods created recently. Please wait a few minutes.",
+  });
 
   router.get("/foods", async (req: AuthenticatedRequest, res) => {
     try {
@@ -78,14 +85,17 @@ export function createNutritionRouter(nutritionService: NutritionService) {
     }
   });
 
-  router.post("/foods", async (req: AuthenticatedRequest, res) => {
+  router.post("/foods", foodCreateLimiter, async (req: AuthenticatedRequest, res) => {
     try {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
       const parsed = createFoodSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ success: false, error: "Invalid food", details: parsed.error.issues });
       }
-      const food = await nutritionService.createCustomFood(req.telegramUser.id, parsed.data);
+      const food = await nutritionService.createCustomFood(req.telegramUser.id, {
+        ...parsed.data,
+        submittedByName: `${req.telegramUser.firstName}${req.telegramUser.lastName ? ` ${req.telegramUser.lastName}` : ""}`,
+      });
       res.status(201).json({ success: true, food });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
