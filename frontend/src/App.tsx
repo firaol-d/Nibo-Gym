@@ -94,9 +94,9 @@ export function App() {
 
   return (
     <div
-      className={`min-h-screen ${
+      className={`theme-smooth min-h-screen ${
         theme === 'dark' ? 'dark bg-[#000000] text-[#f5f5f7]' : 'bg-[#f5f5f7] text-[#1d1d1f]'
-      } flex flex-col font-sans transition-colors duration-200 selection:bg-blue-600/30`}
+      } flex flex-col font-sans selection:bg-blue-600/30`}
     >
       {status === 'ready' && (
         <Header

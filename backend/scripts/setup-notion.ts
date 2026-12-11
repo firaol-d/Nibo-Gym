@@ -70,6 +70,7 @@ async function run() {
     "Telegram ID": { title: {} },
     Name: { rich_text: {} },
     Username: { rich_text: {} },
+    Phone: { phone_number: {} },
     Goal: {
       select: {
         options: [

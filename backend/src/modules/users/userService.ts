@@ -80,16 +80,30 @@ export class UserService {
   async getOrCreateUser(tgUser: TelegramUser): Promise<UserProfile> {
     const existing = await this.store.getUser(tgUser.id);
     if (existing) {
+      let current = existing;
+      // Keep Telegram identity fresh if user had placeholder name
+      if (
+        (current.firstName === "Athlete" && tgUser.firstName && tgUser.firstName !== "Athlete") ||
+        (!current.username && tgUser.username)
+      ) {
+        current = await this.store.upsertUser({
+          ...current,
+          firstName: tgUser.firstName || current.firstName,
+          lastName: tgUser.lastName ?? current.lastName,
+          username: tgUser.username ?? current.username,
+          updatedAt: new Date().toISOString(),
+        });
+      }
       // Auto-downgrade expired Pro subscriptions cleanly
-      if (existing.plan === "pro" && !isUserProActive(existing)) {
+      if (current.plan === "pro" && !isUserProActive(current)) {
         const downgraded: UserProfile = {
-          ...existing,
+          ...current,
           plan: "free",
           updatedAt: new Date().toISOString(),
         };
         return this.store.upsertUser(downgraded);
       }
-      return existing;
+      return current;
     }
 
     const now = new Date().toISOString();
@@ -212,6 +226,19 @@ export class UserService {
       updatedAt: new Date().toISOString(),
     };
 
+    return this.store.upsertUser(updated);
+  }
+
+  async setPhoneAndIdentity(tgUser: TelegramUser, phone: string): Promise<UserProfile> {
+    const current = await this.getOrCreateUser(tgUser);
+    const updated: UserProfile = {
+      ...current,
+      firstName: tgUser.firstName || current.firstName,
+      lastName: tgUser.lastName ?? current.lastName,
+      username: tgUser.username ?? current.username,
+      phone: phone.trim(),
+      updatedAt: new Date().toISOString(),
+    };
     return this.store.upsertUser(updated);
   }
 }

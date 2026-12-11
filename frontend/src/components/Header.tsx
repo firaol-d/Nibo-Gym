@@ -70,13 +70,18 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             onClick={onToggleTheme}
             aria-label="Toggle theme"
-            className="w-8 h-8 rounded-full bg-white dark:bg-[#1c1c1e] border border-black/10 dark:border-white/10 text-[#1d1d1f] dark:text-[#f5f5f7] flex items-center justify-center apple-press shadow-xs"
+            className="relative w-8 h-8 rounded-full bg-white dark:bg-[#1c1c1e] border border-black/10 dark:border-white/10 text-[#1d1d1f] dark:text-[#f5f5f7] flex items-center justify-center apple-press shadow-xs overflow-hidden"
           >
-            {theme === 'light' ? (
-              <Moon className="w-4 h-4 text-[#1d1d1f]" />
-            ) : (
-              <Sun className="w-4 h-4 text-amber-400" />
-            )}
+            <Sun
+              className={`w-4 h-4 text-amber-400 absolute transition-all duration-300 ${
+                theme === 'dark' ? 'opacity-100 rotate-0 scale-100' : 'opacity-0 -rotate-90 scale-50'
+              }`}
+            />
+            <Moon
+              className={`w-4 h-4 text-[#1d1d1f] absolute transition-all duration-300 ${
+                theme === 'light' ? 'opacity-100 rotate-0 scale-100' : 'opacity-0 rotate-90 scale-50'
+              }`}
+            />
           </button>
         </div>
       </div>

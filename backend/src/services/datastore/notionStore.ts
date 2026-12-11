@@ -136,6 +136,7 @@ export class NotionStore implements NiboStore {
       firstName: getText(p["Name"]) || "Athlete",
       lastName: extra.lastName ?? undefined,
       username: getText(p["Username"]) || undefined,
+      phone: p["Phone"]?.phone_number || extra.phone || undefined,
       age: getNum(p["Age"], 26),
       sex: (getSelect(p["Sex"], "male") as UserProfile["sex"]) || "male",
       heightCm: getNum(p["Height (cm)"], 175),
@@ -179,6 +180,7 @@ export class NotionStore implements NiboStore {
       "Telegram ID": { title: toRichTextChunks(String(profile.telegramId)) },
       Name: { rich_text: toRichTextChunks(profile.firstName) },
       Username: { rich_text: toRichTextChunks(profile.username || "") },
+      Phone: { phone_number: profile.phone || null },
       Goal: { select: { name: profile.goal } },
       Activity: { select: { name: profile.activityLevel } },
       Sex: { select: { name: profile.sex } },
@@ -195,7 +197,11 @@ export class NotionStore implements NiboStore {
       Reminders: { checkbox: profile.remindersEnabled },
       Plan: { select: { name: profile.plan } },
       "Pro Expires At": profile.proExpiresAt ? { date: { start: profile.proExpiresAt } } : { date: null },
-      "Profile JSON": { rich_text: toRichTextChunks(JSON.stringify({ lastName: profile.lastName ?? null })) },
+      "Profile JSON": {
+        rich_text: toRichTextChunks(
+          JSON.stringify({ lastName: profile.lastName ?? null, phone: profile.phone ?? null })
+        ),
+      },
     };
 
     if (existing) {

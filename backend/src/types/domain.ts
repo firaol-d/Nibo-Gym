@@ -11,6 +11,7 @@ export interface UserProfile {
   firstName: string;
   lastName?: string | undefined;
   username?: string | undefined;
+  phone?: string | undefined;
   age: number;
   sex: Sex;
   heightCm: number;

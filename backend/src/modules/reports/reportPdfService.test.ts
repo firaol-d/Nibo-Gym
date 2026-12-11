@@ -3,13 +3,23 @@ import { createApp } from "../../app.js";
 import { JsonStore } from "../../services/datastore/jsonStore.js";
 import { generateWeeklyReportPdf } from "./reportPdfService.js";
 
-describe("Weekly PDF Report & Bot Commands", () => {
-  it("generates a valid PDF buffer containing fitness and meal intake report", async () => {
+describe("Weekly PDF Report, Meal Table & Phone Onboarding", () => {
+  it("generates a valid Century Gothic PDF table report with meal subtotals and daily total", async () => {
     const store = new JsonStore(null);
     const { userService, nutritionService, workoutService, metricsService } = createApp({ store });
-    const tgUser = { id: 777111, firstName: "Firaol" };
+    const tgUser = { id: 777111, firstName: "Firaol", lastName: "Dagne" };
 
-    const profile = await userService.getOrCreateUser(tgUser);
+    await userService.setPhoneAndIdentity(tgUser, "+251911223344");
+    await nutritionService.logFoodEntry(tgUser, {
+      mealType: "breakfast",
+      name: "Whole Egg (Large)",
+      servings: 2,
+      servingLabel: "2 eggs",
+      calories: 144,
+      proteinG: 12.6,
+      carbsG: 0.8,
+      fatG: 9.6,
+    });
     await nutritionService.logFoodEntry(tgUser, {
       mealType: "lunch",
       name: "Chicken Breast (Cooked)",
@@ -37,10 +47,10 @@ describe("Weekly PDF Report & Bot Commands", () => {
 
     const data = await metricsService.getWeeklyExportData(tgUser);
     expect(data.mealDays.length).toBe(1);
-    expect(data.mealDays[0]?.totalCalories).toBe(330);
+    expect(data.mealDays[0]?.totalCalories).toBe(474);
 
     const pdf = await generateWeeklyReportPdf({
-      profile,
+      profile: data.profile,
       fromDate: data.fromDate,
       toDate: data.toDate,
       streakDays: data.analytics.streakDays,
@@ -60,11 +70,11 @@ describe("Weekly PDF Report & Bot Commands", () => {
     expect(pdf.toString("latin1")).toContain("DidactGothic");
   });
 
-  it("handles /eat, /today, /logweight, and /export (text + PDF) via bot", async () => {
+  it("asks for phone number on /start, saves Telegram name + phone, and exports grouped meals + PDF", async () => {
     const store = new JsonStore(null);
-    const { bot, paymentService } = createApp({ store });
+    const { bot, paymentService, userService } = createApp({ store });
 
-    const apiCalls: Array<{ method: string; text?: string; hasDoc?: boolean }> = [];
+    const apiCalls: Array<{ method: string; text?: string; hasDoc?: boolean; replyMarkup?: any }> = [];
     bot.botInfo = {
       id: 9293199885,
       is_bot: true,
@@ -81,36 +91,77 @@ describe("Weekly PDF Report & Bot Commands", () => {
         method,
         text: payload?.text ?? payload?.caption,
         hasDoc: Boolean(payload?.document),
+        replyMarkup: payload?.reply_markup,
       });
       return { ok: true, result: { message_id: apiCalls.length } } as any;
     });
 
-    const sendCmd = async (text: string, updateId: number) => {
-      const cmdLen = text.split(" ")[0]!.length;
-      await bot.handleUpdate({
-        update_id: updateId,
-        message: {
-          message_id: updateId,
-          date: Math.floor(Date.now() / 1000),
-          chat: { id: 888222, type: "private", first_name: "Fira" },
-          from: { id: 888222, is_bot: false, first_name: "Fira" },
-          text,
-          entities: [{ offset: 0, length: cmdLen, type: "bot_command" }],
-        },
-      } as any);
-    };
+    const tgId = 888222;
+    const fromUser = { id: tgId, is_bot: false, first_name: "Firaol", last_name: "Dagne" };
 
-    await sendCmd("/eat 2 eggs and 1 banana", 1);
-    await sendCmd("/today", 2);
-    await sendCmd("/logweight 75.5", 3);
-    await paymentService.activatePro(888222, 30);
-    await sendCmd("/export", 4);
+    await bot.handleUpdate({
+      update_id: 1,
+      message: {
+        message_id: 1,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: tgId, type: "private", first_name: "Firaol" },
+        from: fromUser,
+        text: "/start",
+        entities: [{ offset: 0, length: 6, type: "bot_command" }],
+      },
+    } as any);
 
-    expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("Whole Egg"))).toBe(true);
-    expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("Today's Fuel"))).toBe(true);
-    expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("75.5 kg"))).toBe(true);
-    expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("Meal Intake (Last 7 Days)"))).toBe(true);
-    expect(apiCalls.some((c) => c.method === "sendMessage" && c.text?.includes("Whole Egg (Large)"))).toBe(true);
+    expect(apiCalls[0]?.text).toContain("Share My Phone Number");
+    expect(apiCalls[0]?.replyMarkup?.keyboard?.[0]?.[0]?.request_contact).toBe(true);
+
+    await bot.handleUpdate({
+      update_id: 2,
+      message: {
+        message_id: 2,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: tgId, type: "private", first_name: "Firaol" },
+        from: fromUser,
+        contact: { phone_number: "+251911223344", first_name: "Firaol", user_id: tgId },
+      },
+    } as any);
+
+    const savedUser = await userService.getOrCreateUser({ id: tgId, firstName: "Firaol" });
+    expect(savedUser.phone).toBe("+251911223344");
+    expect(savedUser.firstName).toBe("Firaol");
+
+    await bot.handleUpdate({
+      update_id: 3,
+      message: {
+        message_id: 3,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: tgId, type: "private", first_name: "Firaol" },
+        from: fromUser,
+        text: "/eat breakfast: 2 eggs and 1 banana",
+        entities: [{ offset: 0, length: 4, type: "bot_command" }],
+      },
+    } as any);
+
+    await paymentService.activatePro(tgId, 30);
+
+    await bot.handleUpdate({
+      update_id: 4,
+      message: {
+        message_id: 4,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: tgId, type: "private", first_name: "Firaol" },
+        from: fromUser,
+        text: "/export",
+        entities: [{ offset: 0, length: 7, type: "bot_command" }],
+      },
+    } as any);
+
+    const exportMsg = apiCalls.find(
+      (c) => c.method === "sendMessage" && c.text?.includes("Meal Intake (Last 7 Days)")
+    );
+    expect(exportMsg?.text).toContain("Breakfast:");
+    expect(exportMsg?.text).toContain("Whole Egg (Large)");
+    expect(exportMsg?.text).toContain("Breakfast Total:");
+    expect(exportMsg?.text).toContain("Day Total:");
     expect(apiCalls.some((c) => c.method === "sendDocument" && c.hasDoc)).toBe(true);
   });
 });

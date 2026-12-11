@@ -24,6 +24,7 @@
     -webkit-tap-highlight-color: transparent;
     overflow-x: hidden;
     min-height: 100vh;
+    transition: background-color 420ms cubic-bezier(0.22, 1, 0.36, 1), color 420ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   body.dark {
@@ -36,9 +37,36 @@
   }
 }
 
+/* Smooth synchronized light/dark theme fade */
+.theme-smooth,
+.theme-smooth header,
+.theme-smooth nav,
+.theme-smooth main,
+.theme-smooth div,
+.theme-smooth button,
+.theme-smooth input,
+.theme-smooth select,
+.theme-smooth span,
+.theme-smooth h1,
+.theme-smooth h2,
+.theme-smooth h3,
+.theme-smooth h4,
+.theme-smooth p {
+  transition:
+    background-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* Apple Fluid Tactile Press State */
 .apple-press {
-  transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.14s ease;
+  transition:
+    transform 0.14s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.14s ease,
+    background-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 .apple-press:active {
   transform: scale(0.97);
