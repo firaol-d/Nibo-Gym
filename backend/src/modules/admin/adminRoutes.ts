@@ -3,12 +3,23 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import type { NiboStore } from "../../services/datastore/types.js";
 import type { AdCampaign, PromoCode } from "../../types/domain.js";
-import type { AdService } from "../ads/adService.js";
+import {
+  addDaysToDateStr,
+  eatDateTimeToUtcIso,
+  getEatParts,
+  normalizeDailyTimes,
+  type AdService,
+} from "../ads/adService.js";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
 import { getUserAccessState, isAdminTelegramId } from "../users/userService.js";
 
+const optionalUrl = z.preprocess(
+  (v) => (typeof v === "string" ? v.trim() : v),
+  z.string().url().optional().or(z.literal(""))
+);
+
 const createPromoSchema = z.object({
-  code: z.string().min(2).max(40),
+  code: z.string().trim().min(2).max(40),
   effect: z.enum(["discount_pct", "free_days"]),
   value: z.number().min(1).max(365),
   targetPlan: z.enum(["pro", "premium", "both"]).default("both"),
@@ -20,14 +31,19 @@ const createPromoSchema = z.object({
 });
 
 const createAdSchema = z.object({
-  title: z.string().min(2).max(120),
-  adText: z.string().min(2).max(2000),
-  imageUrl: z.string().url().optional().or(z.literal("")),
-  ctaUrl: z.string().url().optional().or(z.literal("")),
-  contractUrl: z.string().url().optional().or(z.literal("")),
+  title: z.string().trim().min(2).max(120),
+  adText: z.string().trim().min(2).max(2000),
+  imageUrl: optionalUrl,
+  ctaUrl: optionalUrl,
+  contractUrl: optionalUrl,
   placement: z.enum(["both", "webapp_banner", "telegram_broadcast"]).default("both"),
-  scheduledAt: z.string().optional(),
-  expiresAt: z.string().optional().or(z.literal("")),
+  startDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  durationDays: z.number().int().min(1).max(365).default(3),
+  timesPerDay: z.number().int().min(1).max(12).default(1),
+  dailyTimes: z.array(z.string().regex(/^\d{2}:\d{2}$/)).max(12).optional(),
   deployNow: z.boolean().optional(),
 });
 
@@ -74,7 +90,13 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
         else if (access.effectiveTier === "locked") stats.lockedUsers++;
       }
 
-      res.json({ success: true, stats, promos, ads });
+      res.json({
+        success: true,
+        eatNow: getEatParts(Date.now()),
+        stats,
+        promos,
+        ads,
+      });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
@@ -167,11 +189,11 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
     }
   });
 
-  // Ads CRUD + Schedule + Deploy
+  // Ads CRUD + EAT Multi-Slot Schedule + Deploy
   router.get("/ads", async (_req, res) => {
     try {
       const ads = await store.listAds();
-      res.json({ success: true, ads });
+      res.json({ success: true, eatNow: getEatParts(Date.now()), ads });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }
@@ -183,25 +205,39 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
       if (!parsed.success) {
         return res.status(400).json({
           success: false,
-          error: "Invalid ad campaign data",
+          error: parsed.error.issues[0]?.message || "Invalid ad campaign data",
           details: parsed.error.issues,
         });
       }
 
       const d = parsed.data;
       const nowIso = new Date().toISOString();
-      const scheduledAt = d.scheduledAt ? new Date(d.scheduledAt).toISOString() : nowIso;
-      const expiresAt = d.expiresAt ? new Date(d.expiresAt).toISOString() : null;
+      const eatToday = getEatParts(Date.now()).dateStr;
+      const startDate = d.startDate || eatToday;
+      const durationDays = Math.max(1, d.durationDays);
+      const timesPerDay = Math.max(1, d.timesPerDay);
+      const dailyTimes = normalizeDailyTimes(timesPerDay, d.dailyTimes);
+
+      const endDate = addDaysToDateStr(startDate, durationDays - 1);
+      const scheduledAt = eatDateTimeToUtcIso(startDate, dailyTimes[0] || "09:00");
+      const expiresAt = eatDateTimeToUtcIso(addDaysToDateStr(endDate, 1), "00:00");
 
       const ad: AdCampaign = {
         id: `ad_${crypto.randomUUID().slice(0, 8)}`,
-        title: d.title.trim(),
-        adText: d.adText.trim(),
+        title: d.title,
+        adText: d.adText,
         imageUrl: d.imageUrl?.trim() || "",
         ctaUrl: d.ctaUrl?.trim() || "",
         contractUrl: d.contractUrl?.trim() || "",
         placement: d.placement,
         status: d.deployNow ? "Active" : "Scheduled",
+        startDate,
+        durationDays,
+        timesPerDay,
+        dailyTimes,
+        sentSlots: [],
+        lastDeployedAt: null,
+        totalBroadcastsSent: 0,
         scheduledAt,
         expiresAt,
         createdAt: nowIso,
@@ -213,7 +249,10 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
         return res.status(201).json({ success: true, ...deployed });
       }
 
-      res.status(201).json({ success: true, ad: saved });
+      // Immediately process in case the first slot falls right now
+      await adService.processScheduledAds().catch(() => {});
+      const refreshed = (await store.listAds()).find((a) => a.id === saved.id) ?? saved;
+      res.status(201).json({ success: true, ad: refreshed });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }

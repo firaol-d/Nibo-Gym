@@ -143,7 +143,8 @@ async function run() {
     console.log("ℹ️ NOTION_PROMOS_DB_ID already set, skipping creation.");
   }
 
-  if (!extractNotionId(process.env.NOTION_ADS_DB_ID)) {
+  const adsDbId = extractNotionId(process.env.NOTION_ADS_DB_ID);
+  if (!adsDbId) {
     const adsDb: any = await notion.databases.create({
       parent: { type: "page_id", page_id: parentPageId! },
       title: [{ type: "text", text: { content: "NiboGym · Ads & Sponsors" } }],
@@ -173,6 +174,10 @@ async function run() {
               ],
             },
           },
+          "Start Date": { date: {} },
+          "Duration Days": { number: { format: "number" } },
+          "Times Per Day": { number: { format: "number" } },
+          "Schedule JSON": { rich_text: {} },
           "Scheduled At": { date: {} },
           "Expires At": { date: {} },
           "Created At": { date: {} },
@@ -182,7 +187,17 @@ async function run() {
     updates.NOTION_ADS_DB_ID = adsDb.id;
     console.log(`✅ Created NiboGym · Ads & Sponsors (${adsDb.id})`);
   } else {
-    console.log("ℹ️ NOTION_ADS_DB_ID already set, skipping creation.");
+    const adsDsId = await getDataSourceId(adsDbId);
+    await notion.dataSources.update({
+      data_source_id: adsDsId,
+      properties: {
+        "Start Date": { date: {} },
+        "Duration Days": { number: { format: "number" } },
+        "Times Per Day": { number: { format: "number" } },
+        "Schedule JSON": { rich_text: {} },
+      },
+    });
+    console.log("✅ Updated NiboGym · Ads & Sponsors schema with EAT schedule properties");
   }
 
   if (Object.keys(updates).length > 0) {

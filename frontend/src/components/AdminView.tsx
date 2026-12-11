@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Calendar,
+  Clock,
   ExternalLink,
   Loader2,
   Megaphone,
@@ -14,6 +15,30 @@ import {
 } from 'lucide-react';
 import { api, type AdminOverviewResponse } from '../lib/api';
 import { triggerHaptic } from '../lib/telegram';
+
+function getDefaultEatTimes(timesPerDay: number): string[] {
+  const n = Math.max(1, Math.min(12, timesPerDay));
+  const presets: Record<number, string[]> = {
+    1: ['09:00'],
+    2: ['09:00', '18:00'],
+    3: ['09:00', '13:00', '19:00'],
+    4: ['08:00', '12:00', '16:00', '20:00'],
+    5: ['08:00', '11:00', '14:00', '17:00', '20:00'],
+    6: ['07:00', '10:00', '13:00', '16:00', '19:00', '21:00'],
+  };
+  if (presets[n]) return [...presets[n]];
+  const startMin = 7 * 60;
+  const endMin = 21 * 60;
+  const step = Math.floor((endMin - startMin) / (n - 1));
+  return Array.from({ length: n }, (_, i) => {
+    const mins = startMin + i * step;
+    return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+  });
+}
+
+function getEatTodayDate(): string {
+  return new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
+}
 
 export const AdminView: React.FC = () => {
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
@@ -31,15 +56,17 @@ export const AdminView: React.FC = () => {
   const [promoNotes, setPromoNotes] = useState('');
   const [promoBroadcastNow, setPromoBroadcastNow] = useState(true);
 
-  // Ad form state
+  // Ad form state (Addis Ababa Time / EAT)
   const [adTitle, setAdTitle] = useState('');
   const [adText, setAdText] = useState('');
   const [adImageUrl, setAdImageUrl] = useState('');
   const [adCtaUrl, setAdCtaUrl] = useState('');
   const [adContractUrl, setAdContractUrl] = useState('');
   const [adPlacement, setAdPlacement] = useState<'both' | 'webapp_banner' | 'telegram_broadcast'>('both');
-  const [adScheduledAt, setAdScheduledAt] = useState('');
-  const [adExpiresAt, setAdExpiresAt] = useState('');
+  const [adStartDate, setAdStartDate] = useState<string>(getEatTodayDate);
+  const [adDurationDays, setAdDurationDays] = useState('3');
+  const [adTimesPerDay, setAdTimesPerDay] = useState(3);
+  const [adDailyTimes, setAdDailyTimes] = useState<string[]>(() => getDefaultEatTimes(3));
   const [adDeployNow, setAdDeployNow] = useState(false);
 
   const load = async () => {
@@ -47,6 +74,9 @@ export const AdminView: React.FC = () => {
     try {
       const res = await api.adminGetOverview();
       setData(res);
+      if (res.eatNow?.dateStr && !adStartDate) {
+        setAdStartDate(res.eatNow.dateStr);
+      }
     } catch (err: any) {
       setMsg({ type: 'err', text: err.message });
     } finally {
@@ -57,6 +87,19 @@ export const AdminView: React.FC = () => {
   useEffect(() => {
     load();
   }, []);
+
+  const handleTimesPerDayChange = (nextCount: number) => {
+    const count = Math.max(1, Math.min(8, nextCount));
+    setAdTimesPerDay(count);
+    const defaults = getDefaultEatTimes(count);
+    setAdDailyTimes((prev) =>
+      Array.from({ length: count }, (_, idx) => prev[idx] || defaults[idx] || '09:00')
+    );
+  };
+
+  const handleTimeSlotEdit = (index: number, value: string) => {
+    setAdDailyTimes((prev) => prev.map((t, i) => (i === index ? value : t)));
+  };
 
   const handleCreatePromo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,24 +180,25 @@ export const AdminView: React.FC = () => {
         ctaUrl: adCtaUrl.trim() || undefined,
         contractUrl: adContractUrl.trim() || undefined,
         placement: adPlacement,
-        scheduledAt: adScheduledAt ? new Date(adScheduledAt).toISOString() : undefined,
-        expiresAt: adExpiresAt ? new Date(adExpiresAt).toISOString() : undefined,
+        startDate: adStartDate || getEatTodayDate(),
+        durationDays: Math.max(1, Number(adDurationDays) || 3),
+        timesPerDay: adTimesPerDay,
+        dailyTimes: adDailyTimes,
         deployNow: adDeployNow,
       });
       triggerHaptic('success');
+      const errSuffix = res.lastError ? ` (Bot note: ${res.lastError})` : '';
       setMsg({
         type: 'ok',
         text: adDeployNow
-          ? `Ad "${res.ad.title}" deployed! (Telegram sent: ${res.sentCount ?? 0})`
-          : `Ad "${res.ad.title}" scheduled in Notion!`,
+          ? `Ad "${res.ad.title}" deployed! Sent to ${res.sentCount ?? 0} users${errSuffix}.`
+          : `Ad "${res.ad.title}" scheduled (${res.ad.durationDays} days · ${res.ad.timesPerDay}x/day EAT)!`,
       });
       setAdTitle('');
       setAdText('');
       setAdImageUrl('');
       setAdCtaUrl('');
       setAdContractUrl('');
-      setAdScheduledAt('');
-      setAdExpiresAt('');
       await load();
     } catch (err: any) {
       triggerHaptic('error');
@@ -378,18 +422,20 @@ export const AdminView: React.FC = () => {
         </div>
       </div>
 
-      {/* Notion Ads & Sponsors Manager */}
+      {/* Notion Ads & Sponsors Manager (Addis Ababa Time EAT) */}
       <div className="apple-glass-card rounded-3xl p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2">
             <Megaphone className="w-4 h-4 text-amber-500" />
             <h3 className="text-sm font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
-              Ads & Sponsors (Notion Synced)
+              Ads & Sponsors (Addis Ababa Time)
             </h3>
           </div>
-          <span className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6]">
-            Skipped for Premium
-          </span>
+          {data?.eatNow && (
+            <span className="text-[10px] font-semibold text-[#0071e3] dark:text-[#2997ff]">
+              EAT {data.eatNow.timeStr}
+            </span>
+          )}
         </div>
 
         <form onSubmit={handleCreateAd} className="apple-inset rounded-2xl p-3 space-y-2.5">
@@ -398,7 +444,7 @@ export const AdminView: React.FC = () => {
             required
             value={adTitle}
             onChange={(e) => setAdTitle(e.target.value)}
-            placeholder="Campaign Title (e.g. Whey Protein Sponsor)"
+            placeholder="Campaign Title (e.g. Ethio Fitness · 30% OFF Protein)"
             className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
           />
           <textarea
@@ -406,14 +452,14 @@ export const AdminView: React.FC = () => {
             required
             value={adText}
             onChange={(e) => setAdText(e.target.value)}
-            placeholder="Ad copy / offer text..."
+            placeholder="Ad copy / offer message..."
             className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
           />
           <input
             type="url"
             value={adImageUrl}
             onChange={(e) => setAdImageUrl(e.target.value)}
-            placeholder="Image URL or Google Drive share link"
+            placeholder="Image URL or Google Drive link (Anyone with link)"
             className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
           />
           <div className="grid grid-cols-2 gap-2">
@@ -421,7 +467,7 @@ export const AdminView: React.FC = () => {
               type="url"
               value={adCtaUrl}
               onChange={(e) => setAdCtaUrl(e.target.value)}
-              placeholder="CTA Link (optional)"
+              placeholder="CTA Order Link (optional)"
               className="bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
             />
             <input
@@ -435,37 +481,80 @@ export const AdminView: React.FC = () => {
 
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block text-[10px] text-[#6e6e73] mb-0.5">Placement</label>
-              <select
-                value={adPlacement}
-                onChange={(e) =>
-                  setAdPlacement(e.target.value as 'both' | 'webapp_banner' | 'telegram_broadcast')
-                }
+              <label className="block text-[10px] text-[#6e6e73] mb-0.5">Starting Date</label>
+              <input
+                type="date"
+                required
+                value={adStartDate}
+                onChange={(e) => setAdStartDate(e.target.value)}
                 className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-2 py-1.5 text-[11px] border border-black/10 dark:border-white/10"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#6e6e73] mb-0.5">Days Up</label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={adDurationDays}
+                onChange={(e) => setAdDurationDays(e.target.value)}
+                className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-1.5 text-xs border border-black/10 dark:border-white/10"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#6e6e73] mb-0.5">Times / Day</label>
+              <select
+                value={adTimesPerDay}
+                onChange={(e) => handleTimesPerDayChange(Number(e.target.value))}
+                className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-2 py-1.5 text-xs border border-black/10 dark:border-white/10"
               >
-                <option value="both">Web + Bot</option>
-                <option value="webapp_banner">Web Banner</option>
-                <option value="telegram_broadcast">Bot Broadcast</option>
+                {[1, 2, 3, 4, 5, 6].map((n) => (
+                  <option key={n} value={n}>
+                    {n}x / day
+                  </option>
+                ))}
               </select>
             </div>
-            <div>
-              <label className="block text-[10px] text-[#6e6e73] mb-0.5">Schedule At</label>
-              <input
-                type="datetime-local"
-                value={adScheduledAt}
-                onChange={(e) => setAdScheduledAt(e.target.value)}
-                className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-2 py-1.5 text-[11px] border border-black/10 dark:border-white/10"
-              />
+          </div>
+
+          {/* Dynamic Editable Daily Times in East African Standard Time (EAT / UTC+3) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] text-[#6e6e73] dark:text-[#a1a1a6]">
+              <span className="flex items-center space-x-1 font-medium">
+                <Clock className="w-3 h-3 text-[#0071e3]" />
+                <span>Daily Deploy Times (East African Time · Addis Ababa)</span>
+              </span>
             </div>
-            <div>
-              <label className="block text-[10px] text-[#6e6e73] mb-0.5">Expires At</label>
-              <input
-                type="datetime-local"
-                value={adExpiresAt}
-                onChange={(e) => setAdExpiresAt(e.target.value)}
-                className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-2 py-1.5 text-[11px] border border-black/10 dark:border-white/10"
-              />
+            <div className="grid grid-cols-3 gap-2">
+              {adDailyTimes.map((timeVal, idx) => (
+                <div key={idx} className="space-y-0.5">
+                  <span className="block text-[9px] font-semibold text-[#86868b]">
+                    Slot #{idx + 1}
+                  </span>
+                  <input
+                    type="time"
+                    required
+                    value={timeVal}
+                    onChange={(e) => handleTimeSlotEdit(idx, e.target.value)}
+                    className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-2 py-1.5 text-xs border border-black/10 dark:border-white/10"
+                  />
+                </div>
+              ))}
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2">
+            <select
+              value={adPlacement}
+              onChange={(e) =>
+                setAdPlacement(e.target.value as 'both' | 'webapp_banner' | 'telegram_broadcast')
+              }
+              className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-2.5 py-2 text-xs border border-black/10 dark:border-white/10"
+            >
+              <option value="both">Placement: WebApp Banner + Telegram Broadcast</option>
+              <option value="webapp_banner">Placement: WebApp Banner Only</option>
+              <option value="telegram_broadcast">Placement: Telegram Broadcast Only</option>
+            </select>
           </div>
 
           <label className="flex items-center space-x-2 text-xs text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer">
@@ -475,7 +564,7 @@ export const AdminView: React.FC = () => {
               onChange={(e) => setAdDeployNow(e.target.checked)}
               className="rounded accent-[#0071e3]"
             />
-            <span>Deploy immediately (otherwise auto-deploys at scheduled time)</span>
+            <span>Deploy first blast immediately now (+ keep scheduled EAT times)</span>
           </label>
 
           <button
@@ -484,7 +573,7 @@ export const AdminView: React.FC = () => {
             className="w-full py-2.5 rounded-xl apple-button-primary text-xs font-semibold flex items-center justify-center space-x-1.5 disabled:opacity-50"
           >
             <Calendar className="w-4 h-4" />
-            <span>{adDeployNow ? 'Create & Deploy Ad Now' : 'Schedule Ad in Notion'}</span>
+            <span>{adDeployNow ? 'Create & Deploy Ad Now' : 'Schedule Ad (EAT)'}</span>
           </button>
         </form>
 
@@ -521,9 +610,10 @@ export const AdminView: React.FC = () => {
                       setBusy(true);
                       try {
                         const r = await api.adminDeployAd(ad.id);
+                        const errNote = r.lastError ? ` (Bot note: ${r.lastError})` : '';
                         setMsg({
-                          type: 'ok',
-                          text: `Deployed "${ad.title}" (sent: ${r.sentCount}, skipped Premium: ${r.skippedPremiumCount}).`,
+                          type: r.lastError && r.sentCount === 0 ? 'err' : 'ok',
+                          text: `Deployed "${ad.title}" (sent: ${r.sentCount}, skipped Premium: ${r.skippedPremiumCount})${errNote}`,
                         });
                         await load();
                       } catch (err: any) {
@@ -581,9 +671,9 @@ export const AdminView: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-[10px] text-[#86868b]">
+              <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#86868b]">
                 <span>
-                  {ad.placement} · {ad.scheduledAt.slice(0, 16).replace('T', ' ')}
+                  {ad.startDate} · {ad.durationDays}d · {ad.timesPerDay}x/day EAT [{ad.dailyTimes.join(', ')}] · {ad.sentSlots.length} sent
                 </span>
                 {ad.contractUrl && (
                   <a

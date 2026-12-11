@@ -4,7 +4,12 @@ import type { Server } from "http";
 import { createApp } from "../../app.js";
 import { env } from "../../config/env.js";
 import { JsonStore } from "../../services/datastore/jsonStore.js";
-import { resolveGoogleDriveImageUrl } from "../ads/adService.js";
+import {
+  addDaysToDateStr,
+  eatDateTimeToUtcIso,
+  getEatParts,
+  resolveGoogleDriveImageUrl,
+} from "../ads/adService.js";
 
 function generateTestInitData(userId: number, firstName: string, botToken: string) {
   const authDate = Math.floor(Date.now() / 1000);
@@ -227,40 +232,66 @@ describe("Monetization, Trial Lockout, Promos, Verify.et & Ads", () => {
     expect(rAdmin.status).toBe(400);
   });
 
-  it("auto-deploys scheduled ads and hides all ads from Premium users", async () => {
-    // Schedule an ad in the past (due now) with Google Drive link
+  it("auto-deploys EAT multi-slot scheduled ads (3x/day for 3 days) and hides all ads from Premium users", async () => {
+    const eatToday = getEatParts(Date.now()).dateStr;
+    const eatTomorrow = addDaysToDateStr(eatToday, 1);
+
+    // Schedule an ad starting today for 3 days, 3 times a day in EAT (09:00, 13:00, 19:00)
+    // Use standard web URL for test speed (Google Drive resolution already tested above)
     const adRes = await fetch(`${baseUrl}/api/admin/ads`, {
       method: "POST",
       headers: { Authorization: authFor(adminId, "Admin"), "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: "Addis Protein Sale",
-        adText: "Get 20% off Whey Isolate!",
-        imageUrl: "https://drive.google.com/file/d/SPONSOR123/view?usp=sharing",
+        title: "Ethio Fitness_Protein",
+        adText: "30% OFF Whey Protein for 3 days! Code: ETHIO_30",
+        imageUrl: "https://cdn.example.com/ethio-fitness.jpg",
         contractUrl: "https://drive.google.com/file/d/CONTRACT456/view",
         placement: "both",
-        scheduledAt: new Date(Date.now() - 60_000).toISOString(),
+        startDate: eatToday,
+        durationDays: 3,
+        timesPerDay: 3,
+        dailyTimes: ["09:00", "13:00", "19:00"],
         deployNow: false,
       }),
     });
     expect(adRes.status).toBe(201);
+    const createdAd = ((await adRes.json()) as any).ad;
+    expect(createdAd.durationDays).toBe(3);
+    expect(createdAd.timesPerDay).toBe(3);
+    expect(createdAd.dailyTimes).toEqual(["09:00", "13:00", "19:00"]);
 
-    // Run scheduler tick -> promotes Scheduled -> Active & broadcasts to Trial/Pro, skipping Premium & Admin
-    await adServiceRef.processScheduledAds();
+    // Simulate tomorrow 09:01 EAT (UTC+3 -> 06:01 UTC)
+    sendPhotoMock.mockClear();
+    const slot1UtcMs = new Date(eatDateTimeToUtcIso(eatTomorrow, "09:01")).getTime();
+    await adServiceRef.processScheduledAds(slot1UtcMs);
 
-    // Verify Premium user2Id was NOT messaged by sendPhoto
+    // Verify Pro & Trial received broadcast, Premium did NOT
     const photoRecipientIds = sendPhotoMock.mock.calls.map((c: any[]) => c[0]);
-    expect(photoRecipientIds).toContain(user1Id); // Pro user gets ad
-    expect(photoRecipientIds).toContain(user3Id); // Trial user gets ad
-    expect(photoRecipientIds).not.toContain(user2Id); // Premium user gets ZERO ads
+    expect(photoRecipientIds).toContain(user1Id);
+    expect(photoRecipientIds).toContain(user3Id);
+    expect(photoRecipientIds).not.toContain(user2Id);
 
-    // Pro user1 sees banner ad with converted Google Drive image URL
+    // Re-running at 09:02 EAT does NOT double-send slot 09:00
+    sendPhotoMock.mockClear();
+    await adServiceRef.processScheduledAds(
+      new Date(eatDateTimeToUtcIso(eatTomorrow, "09:02")).getTime()
+    );
+    expect(sendPhotoMock.mock.calls.length).toBe(0);
+
+    // Running at 13:05 EAT fires Slot #2
+    await adServiceRef.processScheduledAds(
+      new Date(eatDateTimeToUtcIso(eatTomorrow, "13:05")).getTime()
+    );
+    expect(sendPhotoMock.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+    // Pro user1 sees banner ad
     const proAds = await fetch(`${baseUrl}/api/ads/active`, {
       headers: { Authorization: authFor(user1Id, "Dawit") },
     });
     const proAdsBody = (await proAds.json()) as any;
     expect(proAdsBody.showAds).toBe(true);
     expect(proAdsBody.ads.length).toBe(1);
-    expect(proAdsBody.ads[0].imageUrl).toBe("https://drive.google.com/uc?export=view&id=SPONSOR123");
+    expect(proAdsBody.ads[0].imageUrl).toBe("https://cdn.example.com/ethio-fitness.jpg");
 
     // Premium user2 gets zero banner ads
     const premAds = await fetch(`${baseUrl}/api/ads/active`, {
@@ -269,5 +300,16 @@ describe("Monetization, Trial Lockout, Promos, Verify.et & Ads", () => {
     const premAdsBody = (await premAds.json()) as any;
     expect(premAdsBody.showAds).toBe(false);
     expect(premAdsBody.ads).toEqual([]);
+
+    // After 3 days end (day + 3 at 00:05 EAT), ad transitions to Sent and leaves banner
+    const afterEndMs = new Date(
+      eatDateTimeToUtcIso(addDaysToDateStr(eatToday, 3), "00:05")
+    ).getTime();
+    await adServiceRef.processScheduledAds(afterEndMs);
+    const expiredProAds = await fetch(`${baseUrl}/api/ads/active`, {
+      headers: { Authorization: authFor(user1Id, "Dawit") },
+    });
+    const expiredBody = (await expiredProAds.json()) as any;
+    expect(expiredBody.ads).toEqual([]);
   });
 });

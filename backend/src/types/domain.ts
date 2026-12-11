@@ -214,7 +214,14 @@ export interface AdCampaign {
   contractUrl: string;
   placement: AdPlacement;
   status: AdStatus;
-  scheduledAt: string; // ISO datetime
-  expiresAt?: string | null | undefined;
+  startDate: string; // YYYY-MM-DD in EAT (Africa/Addis_Ababa UTC+3)
+  durationDays: number; // How many days the ad stays UP
+  timesPerDay: number; // How many times per day to deploy
+  dailyTimes: string[]; // Array of HH:mm strings in EAT
+  sentSlots: string[]; // Already-fired YYYY-MM-DD@HH:mm EAT slot keys
+  lastDeployedAt?: string | null | undefined;
+  totalBroadcastsSent?: number | undefined;
+  scheduledAt: string; // ISO datetime (UTC) of first scheduled launch
+  expiresAt?: string | null | undefined; // ISO datetime (UTC) when ad expires
   createdAt: string;
 }

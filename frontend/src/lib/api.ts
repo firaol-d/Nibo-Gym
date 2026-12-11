@@ -297,12 +297,23 @@ export interface AdCampaignItem {
   contractUrl: string;
   placement: 'both' | 'webapp_banner' | 'telegram_broadcast';
   status: 'Scheduled' | 'Active' | 'Paused' | 'Sent';
+  startDate: string;
+  durationDays: number;
+  timesPerDay: number;
+  dailyTimes: string[];
+  sentSlots: string[];
+  lastDeployedAt?: string | null;
+  totalBroadcastsSent?: number;
   scheduledAt: string;
   expiresAt?: string | null;
   createdAt: string;
 }
 
 export interface AdminOverviewResponse {
+  eatNow?: {
+    dateStr: string;
+    timeStr: string;
+  };
   stats: {
     totalUsers: number;
     proUsers: number;
@@ -529,18 +540,31 @@ export const api = {
     ctaUrl?: string;
     contractUrl?: string;
     placement: 'both' | 'webapp_banner' | 'telegram_broadcast';
-    scheduledAt?: string;
-    expiresAt?: string;
+    startDate?: string;
+    durationDays: number;
+    timesPerDay: number;
+    dailyTimes: string[];
     deployNow?: boolean;
-  }) => request<{ success: boolean; ad: AdCampaignItem; sentCount?: number }>('/api/admin/ads', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  }),
+  }) =>
+    request<{
+      success: boolean;
+      ad: AdCampaignItem;
+      sentCount?: number;
+      failedCount?: number;
+      lastError?: string;
+    }>('/api/admin/ads', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   adminDeployAd: (id: string) =>
-    request<{ success: boolean; ad: AdCampaignItem; sentCount: number; skippedPremiumCount: number }>(
-      `/api/admin/ads/${id}/deploy`,
-      { method: 'POST' }
-    ),
+    request<{
+      success: boolean;
+      ad: AdCampaignItem;
+      sentCount: number;
+      skippedPremiumCount: number;
+      failedCount?: number;
+      lastError?: string;
+    }>(`/api/admin/ads/${id}/deploy`, { method: 'POST' }),
   adminUpdateAdStatus: (id: string, status: AdCampaignItem['status']) =>
     request<{ success: boolean; ad: AdCampaignItem }>(`/api/admin/ads/${id}/status`, {
       method: 'PATCH',

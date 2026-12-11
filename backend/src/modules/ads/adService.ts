@@ -1,24 +1,105 @@
+import { InputFile } from "grammy";
 import type { NiboStore } from "../../services/datastore/types.js";
 import type { AdCampaign, PromoCode } from "../../types/domain.js";
 import { isAdminTelegramId, isUserPremiumActive } from "../users/userService.js";
+
+const EAT_OFFSET_MS = 3 * 60 * 60 * 1000; // East African Time (UTC+3, Africa/Addis_Ababa)
+
+export function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function getEatParts(utcMs = Date.now()) {
+  const d = new Date(utcMs + EAT_OFFSET_MS);
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  const hour = String(d.getUTCHours()).padStart(2, "0");
+  const minute = String(d.getUTCMinutes()).padStart(2, "0");
+  return {
+    dateStr: `${year}-${month}-${day}`,
+    timeStr: `${hour}:${minute}`,
+    minutesOfDay: d.getUTCHours() * 60 + d.getUTCMinutes(),
+  };
+}
+
+export function addDaysToDateStr(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split("-").map((n) => parseInt(n, 10));
+  const dt = new Date(Date.UTC(y || 2026, (m || 1) - 1, (d || 1) + days));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function eatDateTimeToUtcIso(dateStr: string, timeStr = "09:00"): string {
+  const [y, m, d] = dateStr.split("-").map((n) => parseInt(n, 10));
+  const [hh, mm] = timeStr.split(":").map((n) => parseInt(n, 10));
+  const utcMs =
+    Date.UTC(y || 2026, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0) - EAT_OFFSET_MS;
+  return new Date(utcMs).toISOString();
+}
+
+export function getDefaultDailyTimes(timesPerDay: number): string[] {
+  const n = Math.max(1, Math.min(12, Math.round(timesPerDay)));
+  const presets: Record<number, string[]> = {
+    1: ["09:00"],
+    2: ["09:00", "18:00"],
+    3: ["09:00", "13:00", "19:00"],
+    4: ["08:00", "12:00", "16:00", "20:00"],
+    5: ["08:00", "11:00", "14:00", "17:00", "20:00"],
+    6: ["07:00", "10:00", "13:00", "16:00", "19:00", "21:00"],
+  };
+  if (presets[n]) return [...presets[n]];
+
+  const startMin = 7 * 60;
+  const endMin = 21 * 60;
+  const step = Math.floor((endMin - startMin) / (n - 1));
+  return Array.from({ length: n }, (_, i) => {
+    const mins = startMin + i * step;
+    const h = String(Math.floor(mins / 60)).padStart(2, "0");
+    const m = String(mins % 60).padStart(2, "0");
+    return `${h}:${m}`;
+  });
+}
+
+export function normalizeDailyTimes(timesPerDay: number, provided?: string[]): string[] {
+  const n = Math.max(1, Math.min(12, Math.round(timesPerDay)));
+  const defaults = getDefaultDailyTimes(n);
+  const cleaned = (provided || [])
+    .map((t) => t.trim())
+    .filter((t) => /^\d{2}:\d{2}$/.test(t));
+
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push(cleaned[i] || defaults[i] || "09:00");
+  }
+  return Array.from(new Set(out)).sort();
+}
+
+export function extractGoogleDriveFileId(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const url = rawUrl.trim();
+  const fileMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (fileMatch?.[1]) return fileMatch[1];
+  const queryMatch = url.match(/drive\.google\.com\/(?:open|uc|thumbnail)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
+  if (queryMatch?.[1]) return queryMatch[1];
+  return null;
+}
 
 export function resolveGoogleDriveImageUrl(rawUrl?: string | null): string | undefined {
   if (!rawUrl) return undefined;
   const url = rawUrl.trim();
   if (!url) return undefined;
 
-  // Match https://drive.google.com/file/d/<ID>/view...
-  const fileMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
-  if (fileMatch?.[1]) {
-    return `https://drive.google.com/uc?export=view&id=${fileMatch[1]}`;
+  const driveId = extractGoogleDriveFileId(url);
+  if (driveId) {
+    return `https://drive.google.com/uc?export=view&id=${driveId}`;
   }
-
-  // Match https://drive.google.com/open?id=<ID> or uc?id=<ID>
-  const queryMatch = url.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
-  if (queryMatch?.[1]) {
-    return `https://drive.google.com/uc?export=view&id=${queryMatch[1]}`;
-  }
-
   return url;
 }
 
@@ -55,66 +136,117 @@ export class AdService {
       }));
   }
 
-  async broadcastAdToUsers(ad: AdCampaign): Promise<{ sentCount: number; skippedPremiumCount: number }> {
+  private async fetchImageBufferIfNeeded(url: string): Promise<Buffer | null> {
+    const driveId = extractGoogleDriveFileId(url);
+    const candidates = driveId
+      ? [
+          `https://drive.google.com/thumbnail?id=${driveId}&sz=w1600`,
+          `https://drive.google.com/uc?export=download&id=${driveId}`,
+        ]
+      : [url];
+
+    for (const candidate of candidates) {
+      try {
+        const res = await fetch(candidate, { redirect: "follow" });
+        const contentType = res.headers.get("content-type") || "";
+        if (res.ok && contentType.startsWith("image/")) {
+          const arr = await res.arrayBuffer();
+          if (arr.byteLength > 256) {
+            return Buffer.from(arr);
+          }
+        }
+      } catch {
+        // try next candidate
+      }
+    }
+    return null;
+  }
+
+  async broadcastAdToUsers(
+    ad: AdCampaign
+  ): Promise<{ sentCount: number; skippedPremiumCount: number; failedCount: number; lastError?: string }> {
     const users = await this.store.listAllUsers();
     let sentCount = 0;
     let skippedPremiumCount = 0;
+    let failedCount = 0;
+    let lastError: string | undefined;
 
     if (!this.bot?.api) {
-      return { sentCount: 0, skippedPremiumCount: 0 };
+      return {
+        sentCount: 0,
+        skippedPremiumCount: 0,
+        failedCount: 0,
+        lastError: "Telegram Bot API is not initialized.",
+      };
     }
 
-    const caption = `📣 *${ad.title}*\n\n${ad.adText}`;
+    const caption = `📣 <b>${escapeHtml(ad.title)}</b>\n\n${escapeHtml(ad.adText)}`;
     const replyMarkup = ad.ctaUrl
       ? { inline_keyboard: [[{ text: "🔗 Open Offer", url: ad.ctaUrl }]] }
       : undefined;
     const resolvedImage = resolveGoogleDriveImageUrl(ad.imageUrl);
 
+    // Pre-download Google Drive image buffer once so Telegram doesn't fail on Drive redirects
+    let photoBuffer: Buffer | null = null;
+    if (resolvedImage && extractGoogleDriveFileId(ad.imageUrl)) {
+      photoBuffer = await this.fetchImageBufferIfNeeded(ad.imageUrl);
+    }
+
     for (const user of users) {
-      // Never send ads to Premium (Ad-Free) members or Admins
       if (isUserPremiumActive(user) || isAdminTelegramId(user.telegramId)) {
         skippedPremiumCount++;
         continue;
       }
 
       try {
-        if (resolvedImage) {
+        if (photoBuffer) {
+          await this.bot.api.sendPhoto(user.telegramId, new InputFile(photoBuffer, "nibogym-ad.jpg"), {
+            caption,
+            parse_mode: "HTML",
+            ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+          });
+        } else if (resolvedImage) {
           await this.bot.api.sendPhoto(user.telegramId, resolvedImage, {
             caption,
-            parse_mode: "Markdown",
+            parse_mode: "HTML",
             ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           });
         } else {
           await this.bot.api.sendMessage(user.telegramId, caption, {
-            parse_mode: "Markdown",
+            parse_mode: "HTML",
             ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           });
         }
         sentCount++;
-      } catch {
-        // Fallback if Telegram cannot fetch an external photo URL -> send text with link
+      } catch (err: any) {
         if (resolvedImage) {
           try {
-            await this.bot.api.sendMessage(
-              user.telegramId,
-              `${caption}\n\n🖼️ ${resolvedImage}`,
-              {
-                parse_mode: "Markdown",
-                ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-              }
-            );
+            await this.bot.api.sendMessage(user.telegramId, caption, {
+              parse_mode: "HTML",
+              ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+            });
             sentCount++;
-          } catch {
-            // user blocked bot or unreachable
+            continue;
+          } catch (fallbackErr: any) {
+            failedCount++;
+            lastError = fallbackErr?.message || err?.message;
           }
+        } else {
+          failedCount++;
+          lastError = err?.message;
         }
       }
     }
 
-    return { sentCount, skippedPremiumCount };
+    return {
+      sentCount,
+      skippedPremiumCount,
+      failedCount,
+      ...(lastError ? { lastError } : {}),
+    };
   }
 
-  async deployAd(adId: string) {
+  async deployAd(adId: string, slotKey?: string) {
     const ads = await this.store.listAds();
     const ad = ads.find((a) => a.id === adId);
     if (!ad) {
@@ -123,41 +255,106 @@ export class AdService {
       throw err;
     }
 
-    let broadcastResult = { sentCount: 0, skippedPremiumCount: 0 };
+    let broadcastResult: {
+      sentCount: number;
+      skippedPremiumCount: number;
+      failedCount: number;
+      lastError?: string;
+    } = { sentCount: 0, skippedPremiumCount: 0, failedCount: 0 };
+
     if (ad.placement === "both" || ad.placement === "telegram_broadcast") {
       broadcastResult = await this.broadcastAdToUsers(ad);
     }
 
-    const nextStatus: AdCampaign["status"] =
-      ad.placement === "telegram_broadcast" ? "Sent" : "Active";
+    const nowIso = new Date().toISOString();
+    const nowEat = getEatParts(Date.now());
+    const finalSlotKey = slotKey || `manual:${nowEat.dateStr}@${nowEat.timeStr}`;
+    const sentSlots = Array.from(new Set([...(ad.sentSlots || []), finalSlotKey]));
+
+    // Stay Active while inside multi-day window so daily slots & web banner keep running until expiresAt
+    const expired = ad.expiresAt ? new Date(ad.expiresAt).getTime() <= Date.now() : false;
+    const nextStatus: AdCampaign["status"] = expired ? "Sent" : "Active";
 
     const updated = await this.store.upsertAd({
       ...ad,
       status: nextStatus,
+      sentSlots,
+      lastDeployedAt: nowIso,
+      totalBroadcastsSent: (ad.totalBroadcastsSent ?? 0) + (broadcastResult.sentCount > 0 ? 1 : 0),
     });
 
     return { ad: updated, ...broadcastResult };
   }
 
-  async processScheduledAds() {
+  async processScheduledAds(nowMs = Date.now()) {
     if (this.cronRunning) return;
     this.cronRunning = true;
     try {
-      const now = Date.now();
       const ads = await this.store.listAds();
+      const eatNow = getEatParts(nowMs);
 
       for (const ad of ads) {
-        if (ad.status === "Scheduled" && new Date(ad.scheduledAt).getTime() <= now) {
-          console.log(`📣 Auto-deploying scheduled ad: "${ad.title}" (${ad.id})`);
-          await this.deployAd(ad.id).catch((err) =>
-            console.warn(`⚠️ Failed to auto-deploy ad ${ad.id}:`, err.message)
-          );
-        } else if (
-          ad.status === "Active" &&
-          ad.expiresAt &&
-          new Date(ad.expiresAt).getTime() <= now
-        ) {
+        if (ad.status === "Paused" || ad.status === "Sent") continue;
+
+        const startDate = ad.startDate || getEatParts(new Date(ad.scheduledAt).getTime()).dateStr;
+        const durationDays = Math.max(1, ad.durationDays || 1);
+        const endDate = addDaysToDateStr(startDate, durationDays - 1);
+        const expiryMs = ad.expiresAt
+          ? new Date(ad.expiresAt).getTime()
+          : new Date(eatDateTimeToUtcIso(addDaysToDateStr(endDate, 1), "00:00")).getTime();
+
+        if (nowMs > expiryMs) {
           await this.store.upsertAd({ ...ad, status: "Sent" }).catch(() => {});
+          continue;
+        }
+
+        if (eatNow.dateStr < startDate || eatNow.dateStr > endDate) {
+          continue;
+        }
+
+        const dailyTimes =
+          ad.dailyTimes && ad.dailyTimes.length > 0
+            ? ad.dailyTimes
+            : getDefaultDailyTimes(ad.timesPerDay || 1);
+
+        // If web-only banner and first slot reached (or past startDate), activate banner
+        const firstSlotMs = new Date(eatDateTimeToUtcIso(startDate, dailyTimes[0] || "09:00")).getTime();
+        if (ad.placement === "webapp_banner" && ad.status === "Scheduled" && nowMs >= firstSlotMs) {
+          await this.store.upsertAd({ ...ad, status: "Active", lastDeployedAt: new Date(nowMs).toISOString() }).catch(() => {});
+          continue;
+        }
+
+        const createdMs = new Date(ad.createdAt).getTime();
+        let currentAd = ad;
+        let activatedBannerToday = false;
+
+        for (const timeSlot of dailyTimes) {
+          const slotKey = `${eatNow.dateStr}@${timeSlot}`;
+          if ((currentAd.sentSlots || []).includes(slotKey)) continue;
+
+          const slotUtcMs = new Date(eatDateTimeToUtcIso(eatNow.dateStr, timeSlot)).getTime();
+          // Fire only if slot time has arrived (nowMs >= slotUtcMs) and wasn't hours before ad creation
+          if (slotUtcMs <= nowMs && slotUtcMs >= createdMs - 5 * 60 * 1000) {
+            console.log(`📣 Auto-deploying EAT ad slot [${slotKey}]: "${currentAd.title}"`);
+            const res = await this.deployAd(currentAd.id, slotKey).catch((err) => {
+              console.warn(`⚠️ Failed to auto-deploy ad ${currentAd.id}:`, err.message);
+              return null;
+            });
+            if (res?.ad) {
+              currentAd = res.ad;
+              activatedBannerToday = true;
+            }
+          }
+        }
+
+        // If placement is 'both' and startDate window already began before any remaining slots, ensure banner goes Active
+        if (
+          !activatedBannerToday &&
+          currentAd.status === "Scheduled" &&
+          currentAd.placement === "both" &&
+          nowMs >= firstSlotMs
+        ) {
+          await this.store.upsertAd({ ...currentAd, status: "Active" }).catch(() => {});
         }
       }
     } finally {
@@ -184,19 +381,19 @@ export class AdService {
     const spotsLeft = Math.max(0, promo.maxUses - promo.currentUses);
     const expiryDate = promo.expiresAt.slice(0, 10);
 
-    const text =
-      `🎟️ *Limited NiboGym Promo Code Drop!*\n\n` +
-      `Use code: \`${promo.code}\`\n` +
-      `• *Reward:* ${rewardLabel} on *${planLabel}*\n` +
-      `• *Spots Available:* ${spotsLeft} of ${promo.maxUses} athletes only!\n` +
-      `• *Expires:* ${expiryDate}\n` +
-      (promo.notes ? `• *Note:* ${promo.notes}\n` : "") +
-      `\nOpen *NiboGym* → tap *Upgrade* → paste \`${promo.code}\` before spots run out!`;
+    const html =
+      `🎟️ <b>Limited NiboGym Promo Code Drop!</b>\n\n` +
+      `Use code: <code>${escapeHtml(promo.code)}</code>\n` +
+      `• <b>Reward:</b> ${escapeHtml(rewardLabel)} on <b>${escapeHtml(planLabel)}</b>\n` +
+      `• <b>Spots Available:</b> ${spotsLeft} of ${promo.maxUses} athletes only!\n` +
+      `• <b>Expires:</b> ${escapeHtml(expiryDate)}\n` +
+      (promo.notes ? `• <b>Note:</b> ${escapeHtml(promo.notes)}\n` : "") +
+      `\nOpen <b>NiboGym</b> → tap <b>Upgrade</b> → paste <code>${escapeHtml(promo.code)}</code> before spots run out!`;
 
     let sentCount = 0;
     for (const user of users) {
       try {
-        await this.bot.api.sendMessage(user.telegramId, text, { parse_mode: "Markdown" });
+        await this.bot.api.sendMessage(user.telegramId, html, { parse_mode: "HTML" });
         sentCount++;
       } catch {
         // user blocked bot

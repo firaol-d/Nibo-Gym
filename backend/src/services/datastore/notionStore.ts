@@ -962,6 +962,27 @@ export class NotionStore implements NiboStore {
 
   private mapAdPage(page: any): AdCampaign {
     const p = page.properties || {};
+    const schedule = safeJsonParse<Record<string, any>>(getText(p["Schedule JSON"]), {});
+    const scheduledAt = getDate(p["Scheduled At"]) || new Date().toISOString();
+    const defaultStartDate = new Date(new Date(scheduledAt).getTime() + 3 * 3600 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const startDate =
+      typeof schedule.startDate === "string"
+        ? schedule.startDate
+        : getDate(p["Start Date"]) || defaultStartDate;
+    const durationDays =
+      typeof schedule.durationDays === "number"
+        ? schedule.durationDays
+        : getNum(p["Duration Days"], 3);
+    const dailyTimes = Array.isArray(schedule.dailyTimes)
+      ? schedule.dailyTimes.filter((t: any) => typeof t === "string")
+      : ["09:00"];
+    const timesPerDay =
+      typeof schedule.timesPerDay === "number"
+        ? schedule.timesPerDay
+        : getNum(p["Times Per Day"], dailyTimes.length || 1);
+
     return {
       id: page.id,
       title: getTitle(p["Campaign Title"]) || "Sponsored Ad",
@@ -971,7 +992,14 @@ export class NotionStore implements NiboStore {
       contractUrl: p["Contract URL"]?.url || "",
       placement: (getSelect(p["Placement"], "both") as AdCampaign["placement"]) || "both",
       status: (getSelect(p["Status"], "Scheduled") as AdCampaign["status"]) || "Scheduled",
-      scheduledAt: getDate(p["Scheduled At"]) || new Date().toISOString(),
+      startDate,
+      durationDays: Math.max(1, durationDays),
+      timesPerDay: Math.max(1, timesPerDay),
+      dailyTimes,
+      sentSlots: Array.isArray(schedule.sentSlots) ? schedule.sentSlots : [],
+      lastDeployedAt: schedule.lastDeployedAt ?? null,
+      totalBroadcastsSent: typeof schedule.totalBroadcastsSent === "number" ? schedule.totalBroadcastsSent : 0,
+      scheduledAt,
       expiresAt: getDate(p["Expires At"]),
       createdAt: getDate(p["Created At"]) || page.created_time || new Date().toISOString(),
     };
@@ -1008,6 +1036,22 @@ export class NotionStore implements NiboStore {
       "Contract URL": { url: ad.contractUrl || null },
       Placement: { select: { name: ad.placement } },
       Status: { select: { name: ad.status } },
+      "Start Date": { date: { start: ad.startDate } },
+      "Duration Days": { number: ad.durationDays },
+      "Times Per Day": { number: ad.timesPerDay },
+      "Schedule JSON": {
+        rich_text: toRichTextChunks(
+          JSON.stringify({
+            startDate: ad.startDate,
+            durationDays: ad.durationDays,
+            timesPerDay: ad.timesPerDay,
+            dailyTimes: ad.dailyTimes,
+            sentSlots: (ad.sentSlots || []).slice(-60),
+            lastDeployedAt: ad.lastDeployedAt ?? null,
+            totalBroadcastsSent: ad.totalBroadcastsSent ?? 0,
+          })
+        ),
+      },
       "Scheduled At": { date: { start: ad.scheduledAt } },
       "Expires At": ad.expiresAt ? { date: { start: ad.expiresAt } } : { date: null },
       "Created At": { date: { start: ad.createdAt } },

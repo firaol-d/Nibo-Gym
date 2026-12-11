@@ -55,5 +55,9 @@ export function startScheduler(params: {
       })
     : null;
 
+  if (adService) {
+    adService.processScheduledAds().catch(() => {});
+  }
+
   return { dailyTask, adTask };
 }
