@@ -5,6 +5,11 @@ import { webhookCallback } from "grammy";
 import * as path from "path";
 import { fileURLToPath } from "url";
 import { env } from "./config/env.js";
+import { createAdminRouter } from "./modules/admin/adminRoutes.js";
+import { createAdRouter } from "./modules/ads/adRoutes.js";
+import { AdService } from "./modules/ads/adService.js";
+import { createRequireActiveAccess } from "./modules/auth/accessMiddleware.js";
+import { verifyTelegramAuth } from "./modules/auth/telegramAuth.js";
 import { configureBotDependencies, getBot, hasRealBotToken, shouldUseWebhook } from "./modules/bot/bot.js";
 import { createMetricsRouter } from "./modules/metrics/metricsRoutes.js";
 import { MetricsService } from "./modules/metrics/metricsService.js";
@@ -37,6 +42,7 @@ export function createApp(options: AppOptions = {}) {
   const nutritionService = new NutritionService(store, userService);
   const metricsService = new MetricsService(store, userService);
   const paymentService = new PaymentService(store, userService, options.bot);
+  const adService = new AdService(store, options.bot);
 
   configureBotDependencies({
     userService,
@@ -48,6 +54,7 @@ export function createApp(options: AppOptions = {}) {
 
   const bot = options.bot || getBot();
   paymentService.setBot(bot);
+  adService.setBot(bot);
 
   app.get("/health", (_req, res) => {
     res.json({
@@ -71,11 +78,15 @@ export function createApp(options: AppOptions = {}) {
     );
   }
 
+  const requireActiveAccess = createRequireActiveAccess(userService);
+
   app.use("/api/users", createUserRouter(userService));
-  app.use("/api/workouts", createWorkoutRouter(workoutService));
-  app.use("/api/nutrition", createNutritionRouter(nutritionService));
-  app.use("/api/metrics", createMetricsRouter(metricsService));
+  app.use("/api/workouts", verifyTelegramAuth, requireActiveAccess, createWorkoutRouter(workoutService));
+  app.use("/api/nutrition", verifyTelegramAuth, requireActiveAccess, createNutritionRouter(nutritionService));
+  app.use("/api/metrics", verifyTelegramAuth, requireActiveAccess, createMetricsRouter(metricsService));
   app.use("/api/payments", createPaymentRouter(paymentService));
+  app.use("/api/ads", createAdRouter(adService, userService));
+  app.use("/api/admin", createAdminRouter(store, adService));
 
   // Serve built frontend in production (Render single-service deployment)
   const frontendDist = path.resolve(__dirname, "../../frontend/dist");
@@ -86,5 +97,15 @@ export function createApp(options: AppOptions = {}) {
     });
   }
 
-  return { app, store, userService, workoutService, nutritionService, metricsService, paymentService, bot };
+  return {
+    app,
+    store,
+    userService,
+    workoutService,
+    nutritionService,
+    metricsService,
+    paymentService,
+    adService,
+    bot,
+  };
 }

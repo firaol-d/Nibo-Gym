@@ -49,6 +49,8 @@ export function createDataStore(): NiboStore {
       nutritionDbId: env.NOTION_NUTRITION_DB_ID,
       metricsDbId: env.NOTION_METRICS_DB_ID,
       paymentsDbId: env.NOTION_PAYMENTS_DB_ID,
+      promosDbId: env.NOTION_PROMOS_DB_ID || undefined,
+      adsDbId: env.NOTION_ADS_DB_ID || undefined,
     });
   }
 

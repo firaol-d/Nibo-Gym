@@ -122,6 +122,7 @@ async function run() {
         options: [
           { name: "free", color: "gray" },
           { name: "pro", color: "purple" },
+          { name: "premium", color: "yellow" },
         ],
       },
     },
@@ -250,9 +251,18 @@ async function run() {
     Provider: {
       select: {
         options: [
+          { name: "verify_et", color: "green" },
           { name: "telegram_stars", color: "purple" },
           { name: "promo_code", color: "blue" },
           { name: "manual_proof", color: "orange" },
+        ],
+      },
+    },
+    Plan: {
+      select: {
+        options: [
+          { name: "pro", color: "purple" },
+          { name: "premium", color: "yellow" },
         ],
       },
     },
@@ -271,6 +281,64 @@ async function run() {
     "Proof URL": { url: {} },
     "Created At": { date: {} },
     "Resolved At": { date: {} },
+  });
+
+  const promosDb = await createDb("NiboGym · Promo Codes", {
+    Code: { title: {} },
+    Effect: {
+      select: {
+        options: [
+          { name: "discount_pct", color: "blue" },
+          { name: "free_days", color: "green" },
+        ],
+      },
+    },
+    Value: { number: { format: "number" } },
+    "Target Plan": {
+      select: {
+        options: [
+          { name: "pro", color: "purple" },
+          { name: "premium", color: "yellow" },
+          { name: "both", color: "blue" },
+        ],
+      },
+    },
+    "Max Uses": { number: { format: "number" } },
+    "Current Uses": { number: { format: "number" } },
+    "Expires At": { date: {} },
+    Active: { checkbox: {} },
+    Notes: { rich_text: {} },
+    "Created At": { date: {} },
+  });
+
+  const adsDb = await createDb("NiboGym · Ads & Sponsors", {
+    "Campaign Title": { title: {} },
+    "Ad Text": { rich_text: {} },
+    "Image URL": { url: {} },
+    "CTA URL": { url: {} },
+    "Contract URL": { url: {} },
+    Placement: {
+      select: {
+        options: [
+          { name: "both", color: "purple" },
+          { name: "webapp_banner", color: "blue" },
+          { name: "telegram_broadcast", color: "green" },
+        ],
+      },
+    },
+    Status: {
+      select: {
+        options: [
+          { name: "Scheduled", color: "yellow" },
+          { name: "Active", color: "green" },
+          { name: "Paused", color: "gray" },
+          { name: "Sent", color: "blue" },
+        ],
+      },
+    },
+    "Scheduled At": { date: {} },
+    "Expires At": { date: {} },
+    "Created At": { date: {} },
   });
 
   console.log("🔗 Linking relational properties to Users...");
@@ -313,6 +381,8 @@ async function run() {
     NOTION_NUTRITION_DB_ID: nutritionDb.id,
     NOTION_METRICS_DB_ID: metricsDb.id,
     NOTION_PAYMENTS_DB_ID: paymentsDb.id,
+    NOTION_PROMOS_DB_ID: promosDb.id,
+    NOTION_ADS_DB_ID: adsDb.id,
   };
 
   updateEnvFile(generatedVars);
@@ -325,7 +395,7 @@ async function run() {
 
   const outPath = path.resolve(__dirname, "../../.env.generated");
   fs.writeFileSync(outPath, envBlock, "utf8");
-  console.log("✅ All 8 NiboGym Notion databases created, linked, and saved to .env!");
+  console.log("✅ All 10 NiboGym Notion databases created, linked, and saved to .env!");
   console.log(envBlock);
 }
 

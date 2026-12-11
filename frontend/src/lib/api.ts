@@ -26,8 +26,23 @@ export interface UserProfile {
   fatTargetG: number;
   waterTargetMl: number;
   remindersEnabled: boolean;
-  plan: 'free' | 'pro';
+  plan: 'free' | 'pro' | 'premium';
   proExpiresAt?: string | null;
+  activeDiscountPct?: number;
+  activePromoCode?: string;
+}
+
+export interface UserAccessState {
+  isAdmin: boolean;
+  isPro: boolean;
+  isPremium: boolean;
+  trialActive: boolean;
+  trialExpired: boolean;
+  trialDaysLeft: number;
+  trialEndsAt: string;
+  hasAccess: boolean;
+  showAds: boolean;
+  effectiveTier: 'admin' | 'premium' | 'pro' | 'trial' | 'locked';
 }
 
 export interface CalculatedTargets {
@@ -204,15 +219,43 @@ export interface AnalyticsResponse {
   };
 }
 
+export type PaidPlanTier = 'pro' | 'premium';
+export type VerifyEtProvider =
+  | 'telebirr'
+  | 'cbe'
+  | 'cbe_birr'
+  | 'dashen'
+  | 'boa'
+  | 'awash'
+  | 'amole'
+  | 'other';
+
+export interface PlanPricing {
+  proPriceEtb: number;
+  premiumPriceEtb: number;
+  baseProPriceEtb: number;
+  basePremiumPriceEtb: number;
+  proStarsPrice: number;
+  premiumStarsPrice: number;
+  activeDiscountPct: number | null;
+  activePromoCode: string | null;
+}
+
 export interface ProStatusResponse {
   isPro: boolean;
-  plan: 'free' | 'pro';
+  isPremium: boolean;
+  plan: 'free' | 'pro' | 'premium';
   proExpiresAt: string | null;
+  access: UserAccessState;
+  pricing: PlanPricing;
   starsPrice: number;
   durationDays: number;
+  trialDays: number;
+  verifyEtConfigured: boolean;
   manualInstructions: string | null;
   payments: Array<{
     id: string;
+    plan?: PaidPlanTier;
     provider: string;
     amount: string;
     currency: string;
@@ -220,6 +263,55 @@ export interface ProStatusResponse {
     reference: string;
     createdAt: string;
   }>;
+}
+
+export interface AdBanner {
+  id: string;
+  title: string;
+  adText: string;
+  imageUrl?: string;
+  ctaUrl?: string;
+  expiresAt?: string | null;
+}
+
+export interface PromoCodeItem {
+  id: string;
+  code: string;
+  effect: 'discount_pct' | 'free_days';
+  value: number;
+  targetPlan: 'pro' | 'premium' | 'both';
+  maxUses: number;
+  currentUses: number;
+  expiresAt: string;
+  active: boolean;
+  notes: string;
+  createdAt: string;
+}
+
+export interface AdCampaignItem {
+  id: string;
+  title: string;
+  adText: string;
+  imageUrl: string;
+  ctaUrl: string;
+  contractUrl: string;
+  placement: 'both' | 'webapp_banner' | 'telegram_broadcast';
+  status: 'Scheduled' | 'Active' | 'Paused' | 'Sent';
+  scheduledAt: string;
+  expiresAt?: string | null;
+  createdAt: string;
+}
+
+export interface AdminOverviewResponse {
+  stats: {
+    totalUsers: number;
+    proUsers: number;
+    premiumUsers: number;
+    trialUsers: number;
+    lockedUsers: number;
+  };
+  promos: PromoCodeItem[];
+  ads: AdCampaignItem[];
 }
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '';
@@ -245,18 +337,26 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
 export const api = {
   getMe: () =>
-    request<{ success: boolean; profile: UserProfile; isPro: boolean; calculated: CalculatedTargets }>(
-      '/api/users/me'
-    ),
+    request<{
+      success: boolean;
+      profile: UserProfile;
+      isPro: boolean;
+      access: UserAccessState;
+      calculated: CalculatedTargets;
+    }>('/api/users/me'),
   updateProfile: (patch: Record<string, unknown>) =>
-    request<{ success: boolean; profile: UserProfile; isPro: boolean; calculated: CalculatedTargets }>(
-      '/api/users/profile',
-      { method: 'PATCH', body: JSON.stringify(patch) }
-    ),
+    request<{
+      success: boolean;
+      profile: UserProfile;
+      isPro: boolean;
+      access: UserAccessState;
+      calculated: CalculatedTargets;
+    }>('/api/users/profile', { method: 'PATCH', body: JSON.stringify(patch) }),
   syncNotion: () =>
-    request<{ success: boolean; profile: UserProfile; isPro: boolean }>('/api/users/sync', {
-      method: 'POST',
-    }),
+    request<{ success: boolean; profile: UserProfile; isPro: boolean; access: UserAccessState }>(
+      '/api/users/sync',
+      { method: 'POST' }
+    ),
 
   // Workouts
   getExercises: (q = '', muscleGroup = 'All') =>
@@ -347,20 +447,105 @@ export const api = {
   getAnalytics: (days = 30) =>
     request<{ success: boolean } & AnalyticsResponse>(`/api/metrics/analytics?days=${days}`),
 
-  // Pro Payments
+  // Pro & Premium Payments
   getProStatus: () => request<{ success: boolean } & ProStatusResponse>('/api/payments/status'),
-  createStarsInvoice: () =>
+  verifyWithVerifyEt: (data: {
+    plan: PaidPlanTier;
+    provider: VerifyEtProvider;
+    referenceNumber: string;
+  }) =>
+    request<{
+      success: boolean;
+      profile: UserProfile;
+      access: UserAccessState;
+      pricing: PlanPricing;
+      verification: { sandboxMode: boolean; rawStatus: string };
+    }>('/api/payments/verify-et', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  createStarsInvoice: (plan: PaidPlanTier = 'pro') =>
     request<{ success: boolean; invoiceUrl: string; payload: string }>('/api/payments/stars-invoice', {
       method: 'POST',
+      body: JSON.stringify({ plan }),
     }),
-  redeemPromo: (code: string) =>
-    request<{ success: boolean }>('/api/payments/redeem-promo', {
+  redeemPromo: (code: string, plan?: PaidPlanTier) =>
+    request<{
+      success: boolean;
+      mode?: 'activated' | 'discount';
+      discountPct?: number;
+      message?: string;
+      profile?: UserProfile;
+      access?: UserAccessState;
+      pricing?: PlanPricing;
+    }>('/api/payments/redeem-promo', {
       method: 'POST',
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, plan }),
     }),
-  submitManualProof: (data: { reference: string; proofUrl?: string; amount?: string }) =>
+  submitManualProof: (data: {
+    plan?: PaidPlanTier;
+    reference: string;
+    proofUrl?: string;
+    amount?: string;
+  }) =>
     request<{ success: boolean; adminsNotified: number }>('/api/payments/manual-proof', {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+
+  // Ads
+  getActiveAds: () =>
+    request<{ success: boolean; showAds: boolean; ads: AdBanner[] }>('/api/ads/active'),
+
+  // Admin
+  adminGetOverview: () =>
+    request<{ success: boolean } & AdminOverviewResponse>('/api/admin/overview'),
+  adminCreatePromo: (data: {
+    code: string;
+    effect: 'discount_pct' | 'free_days';
+    value: number;
+    targetPlan: 'pro' | 'premium' | 'both';
+    maxUses: number;
+    validDays: number;
+    notes?: string;
+    broadcastNow?: boolean;
+  }) =>
+    request<{
+      success: boolean;
+      promo: PromoCodeItem;
+      broadcast?: { sentCount: number; totalUsers: number };
+    }>('/api/admin/promos', { method: 'POST', body: JSON.stringify(data) }),
+  adminBroadcastPromo: (id: string) =>
+    request<{ success: boolean; sentCount: number; totalUsers: number }>(
+      `/api/admin/promos/${id}/broadcast`,
+      { method: 'POST' }
+    ),
+  adminDeletePromo: (id: string) =>
+    request<{ success: boolean }>(`/api/admin/promos/${id}`, { method: 'DELETE' }),
+  adminCreateAd: (data: {
+    title: string;
+    adText: string;
+    imageUrl?: string;
+    ctaUrl?: string;
+    contractUrl?: string;
+    placement: 'both' | 'webapp_banner' | 'telegram_broadcast';
+    scheduledAt?: string;
+    expiresAt?: string;
+    deployNow?: boolean;
+  }) => request<{ success: boolean; ad: AdCampaignItem; sentCount?: number }>('/api/admin/ads', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  }),
+  adminDeployAd: (id: string) =>
+    request<{ success: boolean; ad: AdCampaignItem; sentCount: number; skippedPremiumCount: number }>(
+      `/api/admin/ads/${id}/deploy`,
+      { method: 'POST' }
+    ),
+  adminUpdateAdStatus: (id: string, status: AdCampaignItem['status']) =>
+    request<{ success: boolean; ad: AdCampaignItem }>(`/api/admin/ads/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  adminDeleteAd: (id: string) =>
+    request<{ success: boolean }>(`/api/admin/ads/${id}`, { method: 'DELETE' }),
 };

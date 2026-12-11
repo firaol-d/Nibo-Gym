@@ -1,16 +1,18 @@
 import cron from "node-cron";
 import type { NiboStore } from "../../services/datastore/types.js";
+import type { AdService } from "../ads/adService.js";
 import type { NutritionService } from "../nutrition/nutritionService.js";
 
 export function startScheduler(params: {
   store: NiboStore;
   nutritionService: NutritionService;
+  adService?: AdService | undefined;
   bot: any;
 }) {
-  const { store, nutritionService, bot } = params;
+  const { store, nutritionService, adService, bot } = params;
 
   // Daily 20:00 evening check-in reminder for users with reminders enabled
-  const task = cron.schedule("0 20 * * *", async () => {
+  const dailyTask = cron.schedule("0 20 * * *", async () => {
     try {
       const users = await store.listUsersWithReminders();
       for (const user of users) {
@@ -42,5 +44,16 @@ export function startScheduler(params: {
     }
   });
 
-  return task;
+  // Check every minute for Notion Scheduled Ads ready to deploy
+  const adTask = adService
+    ? cron.schedule("* * * * *", async () => {
+        try {
+          await adService.processScheduledAds();
+        } catch (err: any) {
+          console.warn("⚠️ Ad scheduler error:", err.message);
+        }
+      })
+    : null;
+
+  return { dailyTask, adTask };
 }

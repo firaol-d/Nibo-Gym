@@ -1,3 +1,4 @@
+import { env } from "../../config/env.js";
 import { buildStarterRoutines } from "../../data/seedCatalog.js";
 import type { NiboStore } from "../../services/datastore/types.js";
 import type {
@@ -64,10 +65,76 @@ export function calculateNutritionTargets(params: {
   };
 }
 
-export function isUserProActive(user: UserProfile): boolean {
-  if (user.plan !== "pro") return false;
+export function parseAdminIds(raw = env.TELEGRAM_ADMIN_CHAT_IDS): number[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((s) => parseInt(s.trim(), 10))
+    .filter((n) => !isNaN(n));
+}
+
+export function isAdminTelegramId(telegramId: number): boolean {
+  return parseAdminIds().includes(telegramId);
+}
+
+export function isUserPremiumActive(user: UserProfile): boolean {
+  if (user.plan !== "premium") return false;
   if (!user.proExpiresAt) return true;
   return new Date(user.proExpiresAt).getTime() > Date.now();
+}
+
+export function isUserProActive(user: UserProfile): boolean {
+  if (user.plan !== "pro" && user.plan !== "premium") return false;
+  if (!user.proExpiresAt) return true;
+  return new Date(user.proExpiresAt).getTime() > Date.now();
+}
+
+export interface UserAccessState {
+  isAdmin: boolean;
+  isPro: boolean;
+  isPremium: boolean;
+  trialActive: boolean;
+  trialExpired: boolean;
+  trialDaysLeft: number;
+  trialEndsAt: string;
+  hasAccess: boolean;
+  showAds: boolean;
+  effectiveTier: "admin" | "premium" | "pro" | "trial" | "locked";
+}
+
+export function getUserAccessState(user: UserProfile): UserAccessState {
+  const isAdmin = isAdminTelegramId(user.telegramId);
+  const isPremium = isUserPremiumActive(user);
+  const isPro = isUserProActive(user);
+  const createdMs = new Date(user.createdAt).getTime();
+  const baseMs = Number.isFinite(createdMs) && createdMs > 0 ? createdMs : Date.now();
+  const trialMs = env.TRIAL_DAYS * 86400 * 1000;
+  const trialEndMs = baseMs + trialMs;
+  const msLeft = trialEndMs - Date.now();
+  const trialActive = !isPro && msLeft > 0;
+  const trialDaysLeft = Math.max(0, Math.ceil(msLeft / 86400000));
+  const hasAccess = isAdmin || isPro || trialActive;
+
+  return {
+    isAdmin,
+    isPro,
+    isPremium,
+    trialActive,
+    trialExpired: !hasAccess,
+    trialDaysLeft,
+    trialEndsAt: new Date(trialEndMs).toISOString(),
+    hasAccess,
+    showAds: !isAdmin && !isPremium,
+    effectiveTier: isAdmin
+      ? "admin"
+      : isPremium
+        ? "premium"
+        : isPro
+          ? "pro"
+          : trialActive
+            ? "trial"
+            : "locked",
+  };
 }
 
 export class UserService {

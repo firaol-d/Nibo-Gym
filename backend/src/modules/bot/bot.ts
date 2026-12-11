@@ -407,14 +407,16 @@ export function createBot(options: BotDependencies = {}): Bot {
   bot.on("message:successful_payment", async (ctx) => {
     const payment = ctx.message?.successful_payment;
     if (!payment || !ctx.from || !deps.paymentService) return;
-    await deps.paymentService.recordStarsSuccess(
+    const res = await deps.paymentService.recordStarsSuccess(
       ctx.from.id,
       payment.telegram_payment_charge_id,
-      payment.total_amount
+      payment.total_amount,
+      payment.invoice_payload
     );
+    const label = res.profile.plan === "premium" ? "Premium (Ad-Free)" : "Pro";
     await replySafe(
       ctx,
-      `🎉 *Welcome to NiboGym Pro!*\nYour ${env.PRO_DURATION_DAYS}-day Pro membership is now active. Reopen the Mini App to use all Pro features!`
+      `🎉 *Welcome to NiboGym ${label}!*\nYour ${env.PRO_DURATION_DAYS}-day ${label} membership is now active immediately. Reopen the Mini App to continue!`
     );
   });
 

@@ -2,7 +2,8 @@ export type Sex = "male" | "female";
 export type ActivityLevel = "sedentary" | "light" | "moderate" | "active" | "very_active";
 export type FitnessGoal = "cut" | "maintain" | "bulk";
 export type UnitSystem = "metric" | "imperial";
-export type PlanTier = "free" | "pro";
+export type PlanTier = "free" | "pro" | "premium";
+export type PaidPlanTier = "pro" | "premium";
 export type MealType = "breakfast" | "lunch" | "dinner" | "snack";
 export type SetType = "warmup" | "working" | "drop" | "failure";
 
@@ -28,6 +29,9 @@ export interface UserProfile {
   remindersEnabled: boolean;
   plan: PlanTier;
   proExpiresAt?: string | null | undefined;
+  activeDiscountPct?: number | undefined;
+  activePromoCode?: string | undefined;
+  redeemedPromos?: string[] | undefined;
   createdAt: string;
   updatedAt: string;
 }
@@ -171,7 +175,8 @@ export interface BodyMetric {
 export interface ProPayment {
   id: string;
   telegramId: number;
-  provider: "telegram_stars" | "promo_code" | "manual_proof";
+  provider: "telegram_stars" | "promo_code" | "manual_proof" | "verify_et";
+  plan: PaidPlanTier;
   amount: string;
   currency: string;
   status: "pending" | "approved" | "rejected";
@@ -179,4 +184,37 @@ export interface ProPayment {
   proofUrl: string;
   createdAt: string;
   resolvedAt?: string | null | undefined;
+}
+
+export type PromoEffect = "discount_pct" | "free_days";
+
+export interface PromoCode {
+  id: string;
+  code: string;
+  effect: PromoEffect;
+  value: number; // percentage (1-100) or number of days
+  targetPlan: "pro" | "premium" | "both";
+  maxUses: number;
+  currentUses: number;
+  expiresAt: string; // ISO date/time
+  active: boolean;
+  notes: string;
+  createdAt: string;
+}
+
+export type AdPlacement = "both" | "webapp_banner" | "telegram_broadcast";
+export type AdStatus = "Scheduled" | "Active" | "Paused" | "Sent";
+
+export interface AdCampaign {
+  id: string;
+  title: string;
+  adText: string;
+  imageUrl: string;
+  ctaUrl: string;
+  contractUrl: string;
+  placement: AdPlacement;
+  status: AdStatus;
+  scheduledAt: string; // ISO datetime
+  expiresAt?: string | null | undefined;
+  createdAt: string;
 }

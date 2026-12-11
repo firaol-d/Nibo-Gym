@@ -2,12 +2,27 @@ import { Router } from "express";
 import { z } from "zod";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
 import type { PaymentService } from "./paymentService.js";
+import { VERIFY_ET_PROVIDERS } from "./verifyEtService.js";
+
+const planSchema = z.enum(["pro", "premium"]).optional();
 
 const promoSchema = z.object({
   code: z.string().min(2).max(40),
+  plan: planSchema,
+});
+
+const verifyEtSchema = z.object({
+  plan: z.enum(["pro", "premium"]),
+  provider: z.enum(VERIFY_ET_PROVIDERS),
+  referenceNumber: z.string().min(4).max(120),
+});
+
+const starsSchema = z.object({
+  plan: planSchema,
 });
 
 const manualProofSchema = z.object({
+  plan: planSchema,
   reference: z.string().min(2).max(120),
   proofUrl: z.string().url().optional().or(z.literal("")),
   amount: z.string().max(40).optional(),
@@ -27,10 +42,30 @@ export function createPaymentRouter(paymentService: PaymentService) {
     }
   });
 
+  router.post("/verify-et", async (req: AuthenticatedRequest, res) => {
+    try {
+      if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
+      const parsed = verifyEtSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid Verify.et details",
+          details: parsed.error.issues,
+        });
+      }
+      const result = await paymentService.verifyWithVerifyEt(req.telegramUser, parsed.data);
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  });
+
   router.post("/stars-invoice", async (req: AuthenticatedRequest, res) => {
     try {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
-      const result = await paymentService.createStarsInvoiceLink(req.telegramUser);
+      const parsed = starsSchema.safeParse(req.body || {});
+      const plan = parsed.success ? parsed.data.plan ?? "pro" : "pro";
+      const result = await paymentService.createStarsInvoiceLink(req.telegramUser, plan);
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(400).json({ success: false, error: err.message });
@@ -44,7 +79,11 @@ export function createPaymentRouter(paymentService: PaymentService) {
       if (!parsed.success) {
         return res.status(400).json({ success: false, error: "Enter a valid promo code" });
       }
-      const result = await paymentService.redeemPromoCode(req.telegramUser, parsed.data.code);
+      const result = await paymentService.redeemPromoCode(
+        req.telegramUser,
+        parsed.data.code,
+        parsed.data.plan
+      );
       res.json({ success: true, ...result });
     } catch (err: any) {
       res.status(err.statusCode || 500).json({ success: false, error: err.message });
@@ -56,7 +95,11 @@ export function createPaymentRouter(paymentService: PaymentService) {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
       const parsed = manualProofSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ success: false, error: "Invalid payment proof", details: parsed.error.issues });
+        return res.status(400).json({
+          success: false,
+          error: "Invalid payment proof",
+          details: parsed.error.issues,
+        });
       }
       const result = await paymentService.submitManualProof(req.telegramUser, parsed.data);
       res.status(201).json({ success: true, ...result });

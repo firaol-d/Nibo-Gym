@@ -43,8 +43,22 @@ services:
         sync: false
       - key: NOTION_PAYMENTS_DB_ID
         sync: false
+      - key: NOTION_PROMOS_DB_ID
+        sync: false
+      - key: NOTION_ADS_DB_ID
+        sync: false
+      - key: VERIFY_ET_API_KEY
+        sync: false
+      - key: TRIAL_DAYS
+        value: "3"
+      - key: PRO_PRICE_ETB
+        value: "295"
+      - key: PREMIUM_PRICE_ETB
+        value: "350"
       - key: PRO_STARS_PRICE
         value: "150"
+      - key: PREMIUM_STARS_PRICE
+        value: "180"
       - key: PRO_DURATION_DAYS
         value: "30"
       - key: PRO_PROMO_CODES

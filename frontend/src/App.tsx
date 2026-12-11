@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Loader2, ShieldAlert } from 'lucide-react';
+import { ExternalLink, Loader2, Lock, Megaphone, ShieldAlert, X } from 'lucide-react';
+import { AdminView } from './components/AdminView';
 import { FuelView } from './components/FuelView';
 import { Header } from './components/Header';
 import { Navigation, type TabType } from './components/Navigation';
@@ -9,8 +10,10 @@ import { TodayView } from './components/TodayView';
 import { TrainView, type ActiveWorkoutState } from './components/TrainView';
 import {
   api,
+  type AdBanner,
   type AnalyticsResponse,
   type DailyNutritionResponse,
+  type UserAccessState,
   type UserProfile,
 } from './lib/api';
 import { expandTelegramViewport, triggerHaptic } from './lib/telegram';
@@ -22,8 +25,11 @@ export function App() {
   const [errorMsg, setErrorMsg] = useState('');
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isPro, setIsPro] = useState(false);
+  const [access, setAccess] = useState<UserAccessState | null>(null);
   const [nutrition, setNutrition] = useState<DailyNutritionResponse | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
+  const [bannerAds, setBannerAds] = useState<AdBanner[]>([]);
+  const [dismissedAdIds, setDismissedAdIds] = useState<string[]>([]);
 
   const [activeTab, setActiveTab] = useState<TabType>('today');
   const [showProModal, setShowProModal] = useState(false);
@@ -71,15 +77,27 @@ export function App() {
   }, [theme]);
 
   const refreshDashboard = async () => {
-    const [meRes, dailyRes, analyticsRes] = await Promise.all([
-      api.getMe(),
-      api.getDailyNutrition(),
-      api.getAnalytics(30),
-    ]);
+    const meRes = await api.getMe();
     setProfile(meRes.profile);
     setIsPro(meRes.isPro);
+    setAccess(meRes.access);
+
+    // If user's 3-day free trial ended and they haven't paid yet, don't call locked endpoints
+    if (!meRes.access.hasAccess) {
+      setNutrition(null);
+      setAnalytics(null);
+      setBannerAds([]);
+      return;
+    }
+
+    const [dailyRes, analyticsRes, adsRes] = await Promise.all([
+      api.getDailyNutrition(),
+      api.getAnalytics(30),
+      meRes.access.showAds ? api.getActiveAds().catch(() => ({ ads: [] as AdBanner[] })) : Promise.resolve({ ads: [] as AdBanner[] }),
+    ]);
     setNutrition(dailyRes);
     setAnalytics(analyticsRes);
+    setBannerAds(adsRes.ads);
   };
 
   useEffect(() => {
@@ -92,6 +110,35 @@ export function App() {
       });
   }, []);
 
+  // Re-sync instantly when user focuses Mini App after paying or getting Admin approval on Telegram
+  useEffect(() => {
+    const onFocus = () => {
+      if (status !== 'ready') return;
+      api
+        .syncNotion()
+        .then((res) => {
+          const changedTier = res.access.effectiveTier !== access?.effectiveTier;
+          setProfile(res.profile);
+          setIsPro(res.isPro);
+          setAccess(res.access);
+          if (!res.access.showAds) setBannerAds([]);
+          if (changedTier) {
+            refreshDashboard().catch(() => {});
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [status, access?.effectiveTier]);
+
+  const activeBanner =
+    access?.showAds
+      ? bannerAds.find((ad) => !dismissedAdIds.includes(ad.id))
+      : undefined;
+
+  const isLocked = Boolean(status === 'ready' && profile && access && !access.hasAccess);
+
   return (
     <div
       className={`theme-smooth min-h-screen ${
@@ -102,6 +149,7 @@ export function App() {
         <Header
           profile={profile}
           isPro={isPro}
+          access={access}
           theme={theme}
           onToggleTheme={() => {
             triggerHaptic('light');
@@ -111,7 +159,7 @@ export function App() {
         />
       )}
 
-      <main className="flex-1 w-full max-w-lg mx-auto px-4 pt-4 pb-[max(96px,calc(env(safe-area-inset-bottom)+84px))]">
+      <main className="flex-1 w-full max-w-lg mx-auto px-4 pt-4 pb-[max(96px,calc(env(safe-area-inset-bottom)+84px))] space-y-4">
         {status === 'loading' && (
           <div className="flex flex-col items-center justify-center min-h-[65vh] text-center space-y-3">
             <div className="w-14 h-14 rounded-2xl bg-[#0071e3]/10 text-[#0071e3] flex items-center justify-center">
@@ -151,8 +199,93 @@ export function App() {
           </div>
         )}
 
-        {status === 'ready' && profile && (
+        {isLocked && (
+          <div className="apple-glass-card rounded-3xl p-6 text-center space-y-4 mt-8">
+            <div className="w-14 h-14 mx-auto rounded-3xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
+              <Lock className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-extrabold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                3-Day Free Trial Ended
+              </h2>
+              <p className="text-xs text-[#6e6e73] dark:text-[#a1a1a6] leading-relaxed max-w-xs mx-auto">
+                Your free trial period has finished. Choose <strong>NiboGym Pro (295 ETB/mo)</strong> or{' '}
+                <strong>Premium Ad-Free (350 ETB/mo)</strong> to unlock your workouts, calorie tracking, and analytics immediately.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowProModal(true)}
+              className="w-full py-3 rounded-2xl apple-button-primary text-xs font-bold apple-press"
+            >
+              Unlock Now with Verify.et / Promo / Stars
+            </button>
+          </div>
+        )}
+
+        {status === 'ready' && profile && access?.hasAccess && (
           <>
+            {activeBanner && (
+              <div className="apple-glass-card rounded-2xl p-3 border border-amber-500/25 space-y-2 relative">
+                <button
+                  type="button"
+                  onClick={() => setDismissedAdIds((ids) => [...ids, activeBanner.id])}
+                  aria-label="Dismiss ad"
+                  className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full apple-inset flex items-center justify-center text-[#86868b]"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+                <div className="flex items-start space-x-3 pr-6">
+                  {activeBanner.imageUrl ? (
+                    <img
+                      src={activeBanner.imageUrl}
+                      alt={activeBanner.title}
+                      className="w-14 h-14 rounded-xl object-cover shrink-0 bg-black/5"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                      <Megaphone className="w-4 h-4" />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center space-x-1.5">
+                      <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                        Sponsored
+                      </span>
+                      <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                        {activeBanner.title}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] leading-snug">
+                      {activeBanner.adText}
+                    </p>
+                    <div className="flex items-center justify-between pt-0.5">
+                      {activeBanner.ctaUrl ? (
+                        <a
+                          href={activeBanner.ctaUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] font-semibold text-[#0071e3] dark:text-[#2997ff] inline-flex items-center space-x-1"
+                        >
+                          <span>Learn More</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowProModal(true)}
+                        className="text-[10px] font-medium text-[#86868b] hover:text-[#0071e3]"
+                      >
+                        Go Ad-Free (Premium)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {activeTab === 'today' && (
               <TodayView
                 profile={profile}
@@ -197,20 +330,24 @@ export function App() {
                 onOpenPro={() => setShowProModal(true)}
               />
             )}
+
+            {activeTab === 'admin' && access.isAdmin && <AdminView />}
           </>
         )}
       </main>
 
-      {status === 'ready' && (
+      {status === 'ready' && access?.hasAccess && (
         <Navigation
           activeTab={activeTab}
           onTabChange={setActiveTab}
           workoutActive={Boolean(activeWorkout)}
+          isAdmin={access.isAdmin}
         />
       )}
 
       <ProUpgradeModal
-        open={showProModal}
+        open={showProModal || isLocked}
+        lockedMode={isLocked}
         onClose={() => setShowProModal(false)}
         onUnlocked={() => {
           refreshDashboard();

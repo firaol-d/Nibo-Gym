@@ -1,9 +1,11 @@
 import type {
+  AdCampaign,
   BodyMetric,
   DailyTargetSnapshot,
   Exercise,
   FoodItem,
   NutritionLog,
+  PromoCode,
   ProPayment,
   Routine,
   SavedMeal,
@@ -19,6 +21,7 @@ export interface NiboStore {
   getUser(telegramId: number): Promise<UserProfile | null>;
   upsertUser(profile: UserProfile): Promise<UserProfile>;
   listUsersWithReminders(): Promise<UserProfile[]>;
+  listAllUsers(): Promise<UserProfile[]>;
 
   // Exercises
   listExercises(telegramId: number): Promise<Exercise[]>;
@@ -59,6 +62,18 @@ export interface NiboStore {
   // Payments / Pro Subscriptions
   listPayments(telegramId: number): Promise<ProPayment[]>;
   getPayment(paymentId: string): Promise<ProPayment | null>;
+  findPaymentByReference(reference: string): Promise<ProPayment | null>;
   createPayment(payment: ProPayment): Promise<ProPayment>;
   updatePayment(payment: ProPayment): Promise<ProPayment>;
+
+  // Promo Codes
+  listPromos(): Promise<PromoCode[]>;
+  getPromoByCode(code: string): Promise<PromoCode | null>;
+  upsertPromo(promo: PromoCode): Promise<PromoCode>;
+  deletePromo(promoId: string): Promise<boolean>;
+
+  // Ads & Sponsors
+  listAds(): Promise<AdCampaign[]>;
+  upsertAd(ad: AdCampaign): Promise<AdCampaign>;
+  deleteAd(adId: string): Promise<boolean>;
 }

@@ -39,11 +39,34 @@ export const envSchema = z.object({
   NOTION_NUTRITION_DB_ID: z.string().optional().default(""),
   NOTION_METRICS_DB_ID: z.string().optional().default(""),
   NOTION_PAYMENTS_DB_ID: z.string().optional().default(""),
+  NOTION_PROMOS_DB_ID: z.string().optional().default(""),
+  NOTION_ADS_DB_ID: z.string().optional().default(""),
+  VERIFY_ET_API_KEY: z.string().optional().default(""),
+  TRIAL_DAYS: z
+    .string()
+    .optional()
+    .default("3")
+    .transform((v) => Math.max(0, parseInt(v, 10) || 3)),
+  PRO_PRICE_ETB: z
+    .string()
+    .optional()
+    .default("295")
+    .transform((v) => Math.max(1, parseInt(v, 10) || 295)),
+  PREMIUM_PRICE_ETB: z
+    .string()
+    .optional()
+    .default("350")
+    .transform((v) => Math.max(1, parseInt(v, 10) || 350)),
   PRO_STARS_PRICE: z
     .string()
     .optional()
     .default("150")
     .transform((v) => Math.max(1, parseInt(v, 10) || 150)),
+  PREMIUM_STARS_PRICE: z
+    .string()
+    .optional()
+    .default("180")
+    .transform((v) => Math.max(1, parseInt(v, 10) || 180)),
   PRO_DURATION_DAYS: z
     .string()
     .optional()

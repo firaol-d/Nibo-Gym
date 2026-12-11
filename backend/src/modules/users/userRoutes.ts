@@ -1,7 +1,12 @@
 import { Router } from "express";
 import { z } from "zod";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
-import { calculateNutritionTargets, isUserProActive, type UserService } from "./userService.js";
+import {
+  calculateNutritionTargets,
+  getUserAccessState,
+  isUserProActive,
+  type UserService,
+} from "./userService.js";
 
 const updateProfileSchema = z.object({
   age: z.number().int().min(13).max(100).optional(),
@@ -41,6 +46,7 @@ export function createUserRouter(userService: UserService) {
         success: true,
         profile,
         isPro: isUserProActive(profile),
+        access: getUserAccessState(profile),
         calculated,
       });
     } catch (err: any) {
@@ -72,6 +78,7 @@ export function createUserRouter(userService: UserService) {
         success: true,
         profile,
         isPro: isUserProActive(profile),
+        access: getUserAccessState(profile),
         calculated,
       });
     } catch (err: any) {
@@ -84,7 +91,12 @@ export function createUserRouter(userService: UserService) {
       if (!req.telegramUser) return res.status(401).json({ success: false, error: "Unauthorized" });
       userService.clearCache(req.telegramUser.id);
       const profile = await userService.getOrCreateUser(req.telegramUser);
-      res.json({ success: true, profile, isPro: isUserProActive(profile) });
+      res.json({
+        success: true,
+        profile,
+        isPro: isUserProActive(profile),
+        access: getUserAccessState(profile),
+      });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
     }

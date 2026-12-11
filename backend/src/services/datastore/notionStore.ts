@@ -1,11 +1,14 @@
 import { SEEDED_EXERCISES, SEEDED_FOODS } from "../../data/seedCatalog.js";
 import { ResilientNotionClient } from "../../modules/notion/notionClient.js";
 import type {
+  AdCampaign,
   BodyMetric,
   DailyTargetSnapshot,
   Exercise,
   FoodItem,
   NutritionLog,
+  PaidPlanTier,
+  PromoCode,
   ProPayment,
   Routine,
   SavedMeal,
@@ -23,6 +26,8 @@ export interface NotionDatabaseIds {
   nutritionDbId: string;
   metricsDbId: string;
   paymentsDbId: string;
+  promosDbId?: string | undefined;
+  adsDbId?: string | undefined;
 }
 
 const DEFAULT_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes so manual Notion edits sync quickly
@@ -90,6 +95,10 @@ export class NotionStore implements NiboStore {
   private metricsCache = new Map<number, CachedEntry<BodyMetric[]>>();
   private nutritionCache = new Map<string, CachedEntry<NutritionLog[]>>();
   private snapshotCache = new Map<string, CachedEntry<{ pageId: string; data: DailyTargetSnapshot }>>();
+  private promosCache: CachedEntry<PromoCode[]> | null = null;
+  private adsCache: CachedEntry<AdCampaign[]> | null = null;
+  private fallbackPromos: PromoCode[] = [];
+  private fallbackAds: AdCampaign[] = [];
 
   constructor(notion: ResilientNotionClient, dbs: NotionDatabaseIds, ttlMs = DEFAULT_CACHE_TTL_MS) {
     this.notion = notion;
@@ -153,6 +162,9 @@ export class NotionStore implements NiboStore {
       remindersEnabled: getCheckbox(p["Reminders"]),
       plan: (getSelect(p["Plan"], "free") as UserProfile["plan"]) || "free",
       proExpiresAt: getDate(p["Pro Expires At"]),
+      activeDiscountPct: typeof extra.activeDiscountPct === "number" ? extra.activeDiscountPct : undefined,
+      activePromoCode: typeof extra.activePromoCode === "string" ? extra.activePromoCode : undefined,
+      redeemedPromos: Array.isArray(extra.redeemedPromos) ? extra.redeemedPromos : undefined,
       createdAt: page.created_time || new Date().toISOString(),
       updatedAt: page.last_edited_time || new Date().toISOString(),
     };
@@ -199,7 +211,13 @@ export class NotionStore implements NiboStore {
       "Pro Expires At": profile.proExpiresAt ? { date: { start: profile.proExpiresAt } } : { date: null },
       "Profile JSON": {
         rich_text: toRichTextChunks(
-          JSON.stringify({ lastName: profile.lastName ?? null, phone: profile.phone ?? null })
+          JSON.stringify({
+            lastName: profile.lastName ?? null,
+            phone: profile.phone ?? null,
+            activeDiscountPct: profile.activeDiscountPct ?? null,
+            activePromoCode: profile.activePromoCode ?? null,
+            redeemedPromos: profile.redeemedPromos ?? null,
+          })
         ),
       },
     };
@@ -233,6 +251,11 @@ export class NotionStore implements NiboStore {
     const pages = await this.notion.queryAllPages(this.dbs.usersDbId, {
       filter: { property: "Reminders", checkbox: { equals: true } },
     });
+    return pages.map((p) => this.mapUserPage(p));
+  }
+
+  async listAllUsers(): Promise<UserProfile[]> {
+    const pages = await this.notion.queryAllPages(this.dbs.usersDbId, {});
     return pages.map((p) => this.mapUserPage(p));
   }
 
@@ -722,7 +745,7 @@ export class NotionStore implements NiboStore {
           weightKg: getNum(p["Weight (kg)"], 75),
           bodyFatPct: typeof p["Body Fat (%)"]?.number === "number" ? p["Body Fat (%)"].number : null,
           waistCm: typeof p["Waist (cm)"]?.number === "number" ? p["Waist (cm)"].number : null,
-          notes: getText(p["Notes"]) || undefined,
+          notes: getText(p["Notes"]) || "",
           createdAt: page.created_time || new Date().toISOString(),
         };
       });
@@ -763,6 +786,7 @@ export class NotionStore implements NiboStore {
     return {
       id: page.id,
       telegramId: Number(getText(p["Telegram ID"])) || 0,
+      plan: (getSelect(p["Plan"], "pro") as PaidPlanTier) || "pro",
       provider: (getSelect(p["Provider"], "telegram_stars") as ProPayment["provider"]) || "telegram_stars",
       amount: getText(p["Amount"]) || "0",
       currency: getText(p["Currency"]) || "XTR",
@@ -790,12 +814,31 @@ export class NotionStore implements NiboStore {
     }
   }
 
+  async findPaymentByReference(reference: string): Promise<ProPayment | null> {
+    const clean = reference.trim();
+    if (!clean) return null;
+    const candidates = Array.from(new Set([clean, clean.toUpperCase(), clean.toLowerCase()]));
+    for (const ref of candidates) {
+      const pages = await this.notion.queryAllPages(this.dbs.paymentsDbId, {
+        filter: {
+          and: [
+            { property: "Reference", rich_text: { equals: ref } },
+            { property: "Status", select: { equals: "approved" } },
+          ],
+        },
+      });
+      if (pages.length > 0) return this.mapPaymentPage(pages[0]);
+    }
+    return null;
+  }
+
   async createPayment(payment: ProPayment): Promise<ProPayment> {
     const created = await this.notion.createPage({
       parent: { database_id: this.dbs.paymentsDbId },
       properties: {
         "Payment ID": { title: toRichTextChunks(payment.id) },
         "Telegram ID": { rich_text: toRichTextChunks(String(payment.telegramId)) },
+        Plan: { select: { name: payment.plan || "pro" } },
         Provider: { select: { name: payment.provider } },
         Amount: { rich_text: toRichTextChunks(payment.amount) },
         Currency: { rich_text: toRichTextChunks(payment.currency) },
@@ -813,6 +856,7 @@ export class NotionStore implements NiboStore {
     await this.notion.updatePage({
       page_id: payment.id,
       properties: {
+        Plan: { select: { name: payment.plan || "pro" } },
         Status: { select: { name: payment.status } },
         Reference: { rich_text: toRichTextChunks(payment.reference) },
         "Proof URL": { url: payment.proofUrl || null },
@@ -820,5 +864,185 @@ export class NotionStore implements NiboStore {
       },
     });
     return payment;
+  }
+
+  private mapPromoPage(page: any): PromoCode {
+    const p = page.properties || {};
+    return {
+      id: page.id,
+      code: (getTitle(p["Code"]) || "").trim().toUpperCase(),
+      effect: (getSelect(p["Effect"], "discount_pct") as PromoCode["effect"]) || "discount_pct",
+      value: getNum(p["Value"], 0),
+      targetPlan: (getSelect(p["Target Plan"], "both") as PromoCode["targetPlan"]) || "both",
+      maxUses: Math.max(1, getNum(p["Max Uses"], 1)),
+      currentUses: Math.max(0, getNum(p["Current Uses"], 0)),
+      expiresAt: getDate(p["Expires At"]) || new Date(Date.now() + 7 * 86400000).toISOString(),
+      active: p["Active"]?.checkbox !== false,
+      notes: getText(p["Notes"]) || "",
+      createdAt: getDate(p["Created At"]) || page.created_time || new Date().toISOString(),
+    };
+  }
+
+  async listPromos(): Promise<PromoCode[]> {
+    if (!this.dbs.promosDbId) {
+      return [...this.fallbackPromos].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    if (this.promosCache && Date.now() - this.promosCache.fetchedAt <= 30_000) {
+      return this.promosCache.value;
+    }
+    const pages = await this.notion.queryAllPages(this.dbs.promosDbId, {
+      sorts: [{ property: "Created At", direction: "descending" }],
+    });
+    const promos = pages.map((pg) => this.mapPromoPage(pg)).filter((pr) => Boolean(pr.code));
+    this.promosCache = { fetchedAt: Date.now(), value: promos };
+    return promos;
+  }
+
+  async getPromoByCode(code: string): Promise<PromoCode | null> {
+    const clean = code.trim().toUpperCase();
+    if (!clean) return null;
+    const all = await this.listPromos();
+    return all.find((p) => p.code.toUpperCase() === clean) ?? null;
+  }
+
+  async upsertPromo(promo: PromoCode): Promise<PromoCode> {
+    const normalized: PromoCode = { ...promo, code: promo.code.trim().toUpperCase() };
+    if (!this.dbs.promosDbId) {
+      const idx = this.fallbackPromos.findIndex((p) => p.id === normalized.id);
+      if (idx >= 0) this.fallbackPromos[idx] = normalized;
+      else this.fallbackPromos.push(normalized);
+      return normalized;
+    }
+
+    const properties: any = {
+      Code: { title: toRichTextChunks(normalized.code) },
+      Effect: { select: { name: normalized.effect } },
+      Value: { number: normalized.value },
+      "Target Plan": { select: { name: normalized.targetPlan } },
+      "Max Uses": { number: normalized.maxUses },
+      "Current Uses": { number: normalized.currentUses },
+      "Expires At": { date: { start: normalized.expiresAt } },
+      Active: { checkbox: normalized.active },
+      Notes: { rich_text: toRichTextChunks(normalized.notes || "") },
+      "Created At": { date: { start: normalized.createdAt } },
+    };
+
+    const existing = normalized.id && !normalized.id.startsWith("promo_")
+      ? (await this.listPromos()).find((p) => p.id === normalized.id)
+      : null;
+
+    this.promosCache = null;
+    if (existing) {
+      await this.notion.updatePage({ page_id: existing.id, properties });
+      return normalized;
+    }
+
+    const created = await this.notion.createPage({
+      parent: { database_id: this.dbs.promosDbId },
+      properties,
+    });
+    return { ...normalized, id: created.id };
+  }
+
+  async deletePromo(promoId: string): Promise<boolean> {
+    this.promosCache = null;
+    if (!this.dbs.promosDbId) {
+      const idx = this.fallbackPromos.findIndex((p) => p.id === promoId);
+      if (idx === -1) return false;
+      this.fallbackPromos.splice(idx, 1);
+      return true;
+    }
+    try {
+      await this.notion.updatePage({ page_id: promoId, archived: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private mapAdPage(page: any): AdCampaign {
+    const p = page.properties || {};
+    return {
+      id: page.id,
+      title: getTitle(p["Campaign Title"]) || "Sponsored Ad",
+      adText: getText(p["Ad Text"]) || "",
+      imageUrl: p["Image URL"]?.url || "",
+      ctaUrl: p["CTA URL"]?.url || "",
+      contractUrl: p["Contract URL"]?.url || "",
+      placement: (getSelect(p["Placement"], "both") as AdCampaign["placement"]) || "both",
+      status: (getSelect(p["Status"], "Scheduled") as AdCampaign["status"]) || "Scheduled",
+      scheduledAt: getDate(p["Scheduled At"]) || new Date().toISOString(),
+      expiresAt: getDate(p["Expires At"]),
+      createdAt: getDate(p["Created At"]) || page.created_time || new Date().toISOString(),
+    };
+  }
+
+  async listAds(): Promise<AdCampaign[]> {
+    if (!this.dbs.adsDbId) {
+      return [...this.fallbackAds].sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt));
+    }
+    if (this.adsCache && Date.now() - this.adsCache.fetchedAt <= 30_000) {
+      return this.adsCache.value;
+    }
+    const pages = await this.notion.queryAllPages(this.dbs.adsDbId, {
+      sorts: [{ property: "Scheduled At", direction: "descending" }],
+    });
+    const ads = pages.map((pg) => this.mapAdPage(pg));
+    this.adsCache = { fetchedAt: Date.now(), value: ads };
+    return ads;
+  }
+
+  async upsertAd(ad: AdCampaign): Promise<AdCampaign> {
+    if (!this.dbs.adsDbId) {
+      const idx = this.fallbackAds.findIndex((a) => a.id === ad.id);
+      if (idx >= 0) this.fallbackAds[idx] = ad;
+      else this.fallbackAds.push(ad);
+      return ad;
+    }
+
+    const properties: any = {
+      "Campaign Title": { title: toRichTextChunks(ad.title) },
+      "Ad Text": { rich_text: toRichTextChunks(ad.adText) },
+      "Image URL": { url: ad.imageUrl || null },
+      "CTA URL": { url: ad.ctaUrl || null },
+      "Contract URL": { url: ad.contractUrl || null },
+      Placement: { select: { name: ad.placement } },
+      Status: { select: { name: ad.status } },
+      "Scheduled At": { date: { start: ad.scheduledAt } },
+      "Expires At": ad.expiresAt ? { date: { start: ad.expiresAt } } : { date: null },
+      "Created At": { date: { start: ad.createdAt } },
+    };
+
+    const existing = ad.id && !ad.id.startsWith("ad_")
+      ? (await this.listAds()).find((a) => a.id === ad.id)
+      : null;
+
+    this.adsCache = null;
+    if (existing) {
+      await this.notion.updatePage({ page_id: existing.id, properties });
+      return ad;
+    }
+
+    const created = await this.notion.createPage({
+      parent: { database_id: this.dbs.adsDbId },
+      properties,
+    });
+    return { ...ad, id: created.id };
+  }
+
+  async deleteAd(adId: string): Promise<boolean> {
+    this.adsCache = null;
+    if (!this.dbs.adsDbId) {
+      const idx = this.fallbackAds.findIndex((a) => a.id === adId);
+      if (idx === -1) return false;
+      this.fallbackAds.splice(idx, 1);
+      return true;
+    }
+    try {
+      await this.notion.updatePage({ page_id: adId, archived: true });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

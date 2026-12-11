@@ -1,0 +1,263 @@
+import * as crypto from "crypto";
+import { Router, type NextFunction, type Response } from "express";
+import { z } from "zod";
+import type { NiboStore } from "../../services/datastore/types.js";
+import type { AdCampaign, PromoCode } from "../../types/domain.js";
+import type { AdService } from "../ads/adService.js";
+import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
+import { getUserAccessState, isAdminTelegramId } from "../users/userService.js";
+
+const createPromoSchema = z.object({
+  code: z.string().min(2).max(40),
+  effect: z.enum(["discount_pct", "free_days"]),
+  value: z.number().min(1).max(365),
+  targetPlan: z.enum(["pro", "premium", "both"]).default("both"),
+  maxUses: z.number().int().min(1).max(10000),
+  validDays: z.number().min(1).max(365).optional(),
+  expiresAt: z.string().optional(),
+  notes: z.string().max(300).optional(),
+  broadcastNow: z.boolean().optional(),
+});
+
+const createAdSchema = z.object({
+  title: z.string().min(2).max(120),
+  adText: z.string().min(2).max(2000),
+  imageUrl: z.string().url().optional().or(z.literal("")),
+  ctaUrl: z.string().url().optional().or(z.literal("")),
+  contractUrl: z.string().url().optional().or(z.literal("")),
+  placement: z.enum(["both", "webapp_banner", "telegram_broadcast"]).default("both"),
+  scheduledAt: z.string().optional(),
+  expiresAt: z.string().optional().or(z.literal("")),
+  deployNow: z.boolean().optional(),
+});
+
+const patchAdStatusSchema = z.object({
+  status: z.enum(["Scheduled", "Active", "Paused", "Sent"]),
+});
+
+function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (!req.telegramUser) {
+    return res.status(401).json({ success: false, error: "Unauthorized" });
+  }
+  if (!isAdminTelegramId(req.telegramUser.id)) {
+    return res.status(403).json({ success: false, error: "Admin access required." });
+  }
+  next();
+}
+
+export function createAdminRouter(store: NiboStore, adService: AdService) {
+  const router = Router();
+  router.use(verifyTelegramAuth);
+  router.use(requireAdmin);
+
+  router.get("/overview", async (_req, res) => {
+    try {
+      const [users, promos, ads] = await Promise.all([
+        store.listAllUsers(),
+        store.listPromos(),
+        store.listAds(),
+      ]);
+
+      const stats = {
+        totalUsers: users.length,
+        proUsers: 0,
+        premiumUsers: 0,
+        trialUsers: 0,
+        lockedUsers: 0,
+      };
+
+      for (const u of users) {
+        const access = getUserAccessState(u);
+        if (access.effectiveTier === "premium") stats.premiumUsers++;
+        else if (access.effectiveTier === "pro") stats.proUsers++;
+        else if (access.effectiveTier === "trial") stats.trialUsers++;
+        else if (access.effectiveTier === "locked") stats.lockedUsers++;
+      }
+
+      res.json({ success: true, stats, promos, ads });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // Promo Codes CRUD + Broadcast
+  router.get("/promos", async (_req, res) => {
+    try {
+      const promos = await store.listPromos();
+      res.json({ success: true, promos });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.post("/promos", async (req, res) => {
+    try {
+      const parsed = createPromoSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid promo code fields",
+          details: parsed.error.issues,
+        });
+      }
+
+      const d = parsed.data;
+      const codeUpper = d.code.trim().toUpperCase();
+      const existing = await store.getPromoByCode(codeUpper);
+      if (existing) {
+        return res.status(409).json({
+          success: false,
+          error: `Promo code "${codeUpper}" already exists. Delete it first to recreate.`,
+        });
+      }
+
+      const expiresAt = d.expiresAt
+        ? new Date(d.expiresAt).toISOString()
+        : new Date(Date.now() + (d.validDays ?? 7) * 86400 * 1000).toISOString();
+
+      const promo: PromoCode = {
+        id: `promo_${crypto.randomUUID().slice(0, 8)}`,
+        code: codeUpper,
+        effect: d.effect,
+        value: d.value,
+        targetPlan: d.targetPlan,
+        maxUses: d.maxUses,
+        currentUses: 0,
+        expiresAt,
+        active: true,
+        notes: d.notes?.trim() || "",
+        createdAt: new Date().toISOString(),
+      };
+
+      const saved = await store.upsertPromo(promo);
+      let broadcast: { sentCount: number; totalUsers: number } | undefined;
+      if (d.broadcastNow) {
+        broadcast = await adService.broadcastPromoToUsers(saved);
+      }
+
+      res.status(201).json({ success: true, promo: saved, broadcast });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.post("/promos/:id/broadcast", async (req, res) => {
+    try {
+      const promos = await store.listPromos();
+      const promo = promos.find((p) => p.id === req.params.id);
+      if (!promo) {
+        return res.status(404).json({ success: false, error: "Promo code not found." });
+      }
+      const result = await adService.broadcastPromoToUsers(promo);
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.delete("/promos/:id", async (req, res) => {
+    try {
+      const deleted = await store.deletePromo(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ success: false, error: "Promo code not found." });
+      }
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // Ads CRUD + Schedule + Deploy
+  router.get("/ads", async (_req, res) => {
+    try {
+      const ads = await store.listAds();
+      res.json({ success: true, ads });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.post("/ads", async (req, res) => {
+    try {
+      const parsed = createAdSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid ad campaign data",
+          details: parsed.error.issues,
+        });
+      }
+
+      const d = parsed.data;
+      const nowIso = new Date().toISOString();
+      const scheduledAt = d.scheduledAt ? new Date(d.scheduledAt).toISOString() : nowIso;
+      const expiresAt = d.expiresAt ? new Date(d.expiresAt).toISOString() : null;
+
+      const ad: AdCampaign = {
+        id: `ad_${crypto.randomUUID().slice(0, 8)}`,
+        title: d.title.trim(),
+        adText: d.adText.trim(),
+        imageUrl: d.imageUrl?.trim() || "",
+        ctaUrl: d.ctaUrl?.trim() || "",
+        contractUrl: d.contractUrl?.trim() || "",
+        placement: d.placement,
+        status: d.deployNow ? "Active" : "Scheduled",
+        scheduledAt,
+        expiresAt,
+        createdAt: nowIso,
+      };
+
+      const saved = await store.upsertAd(ad);
+      if (d.deployNow) {
+        const deployed = await adService.deployAd(saved.id);
+        return res.status(201).json({ success: true, ...deployed });
+      }
+
+      res.status(201).json({ success: true, ad: saved });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.patch("/ads/:id/status", async (req, res) => {
+    try {
+      const parsed = patchAdStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ success: false, error: "Invalid status" });
+      }
+      const ads = await store.listAds();
+      const ad = ads.find((a) => a.id === req.params.id);
+      if (!ad) {
+        return res.status(404).json({ success: false, error: "Ad campaign not found." });
+      }
+      const updated = await store.upsertAd({ ...ad, status: parsed.data.status });
+      res.json({ success: true, ad: updated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.post("/ads/:id/deploy", async (req, res) => {
+    try {
+      const id = String(req.params.id || "");
+      const result = await adService.deployAd(id);
+      res.json({ success: true, ...result });
+    } catch (err: any) {
+      res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.delete("/ads/:id", async (req, res) => {
+    try {
+      const deleted = await store.deleteAd(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ success: false, error: "Ad campaign not found." });
+      }
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  return router;
+}

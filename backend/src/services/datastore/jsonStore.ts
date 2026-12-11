@@ -2,11 +2,13 @@ import * as fs from "fs";
 import * as path from "path";
 import { SEEDED_EXERCISES, SEEDED_FOODS } from "../../data/seedCatalog.js";
 import type {
+  AdCampaign,
   BodyMetric,
   DailyTargetSnapshot,
   Exercise,
   FoodItem,
   NutritionLog,
+  PromoCode,
   ProPayment,
   Routine,
   SavedMeal,
@@ -26,6 +28,8 @@ interface JsonDatabaseState {
   dailySnapshots: DailyTargetSnapshot[];
   bodyMetrics: BodyMetric[];
   payments: ProPayment[];
+  promos: PromoCode[];
+  ads: AdCampaign[];
 }
 
 const EMPTY_STATE: JsonDatabaseState = {
@@ -39,6 +43,8 @@ const EMPTY_STATE: JsonDatabaseState = {
   dailySnapshots: [],
   bodyMetrics: [],
   payments: [],
+  promos: [],
+  ads: [],
 };
 
 export class JsonStore implements NiboStore {
@@ -84,6 +90,10 @@ export class JsonStore implements NiboStore {
 
   async listUsersWithReminders(): Promise<UserProfile[]> {
     return Object.values(this.state.users).filter((u) => u.remindersEnabled);
+  }
+
+  async listAllUsers(): Promise<UserProfile[]> {
+    return Object.values(this.state.users);
   }
 
   async listExercises(telegramId: number): Promise<Exercise[]> {
@@ -298,6 +308,16 @@ export class JsonStore implements NiboStore {
     return this.state.payments.find((p) => p.id === paymentId) ?? null;
   }
 
+  async findPaymentByReference(reference: string): Promise<ProPayment | null> {
+    const target = reference.trim().toLowerCase();
+    if (!target) return null;
+    return (
+      this.state.payments.find(
+        (p) => p.status === "approved" && p.reference.trim().toLowerCase() === target
+      ) ?? null
+    );
+  }
+
   async createPayment(payment: ProPayment): Promise<ProPayment> {
     this.state.payments.push(payment);
     this.persist();
@@ -313,5 +333,57 @@ export class JsonStore implements NiboStore {
     }
     this.persist();
     return payment;
+  }
+
+  async listPromos(): Promise<PromoCode[]> {
+    return [...this.state.promos].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async getPromoByCode(code: string): Promise<PromoCode | null> {
+    const clean = code.trim().toUpperCase();
+    return this.state.promos.find((p) => p.code.trim().toUpperCase() === clean) ?? null;
+  }
+
+  async upsertPromo(promo: PromoCode): Promise<PromoCode> {
+    const normalized: PromoCode = { ...promo, code: promo.code.trim().toUpperCase() };
+    const idx = this.state.promos.findIndex((p) => p.id === normalized.id);
+    if (idx >= 0) {
+      this.state.promos[idx] = normalized;
+    } else {
+      this.state.promos.push(normalized);
+    }
+    this.persist();
+    return normalized;
+  }
+
+  async deletePromo(promoId: string): Promise<boolean> {
+    const idx = this.state.promos.findIndex((p) => p.id === promoId);
+    if (idx === -1) return false;
+    this.state.promos.splice(idx, 1);
+    this.persist();
+    return true;
+  }
+
+  async listAds(): Promise<AdCampaign[]> {
+    return [...this.state.ads].sort((a, b) => b.scheduledAt.localeCompare(a.scheduledAt));
+  }
+
+  async upsertAd(ad: AdCampaign): Promise<AdCampaign> {
+    const idx = this.state.ads.findIndex((a) => a.id === ad.id);
+    if (idx >= 0) {
+      this.state.ads[idx] = ad;
+    } else {
+      this.state.ads.push(ad);
+    }
+    this.persist();
+    return ad;
+  }
+
+  async deleteAd(adId: string): Promise<boolean> {
+    const idx = this.state.ads.findIndex((a) => a.id === adId);
+    if (idx === -1) return false;
+    this.state.ads.splice(idx, 1);
+    this.persist();
+    return true;
   }
 }

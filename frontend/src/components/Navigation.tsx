@@ -1,18 +1,20 @@
-import { Dumbbell, Flame, LayoutDashboard, TrendingUp } from 'lucide-react';
+import { Dumbbell, Flame, LayoutDashboard, ShieldCheck, TrendingUp } from 'lucide-react';
 import { triggerHaptic } from '../lib/telegram';
 
-export type TabType = 'today' | 'train' | 'fuel' | 'progress';
+export type TabType = 'today' | 'train' | 'fuel' | 'progress' | 'admin';
 
 interface NavigationProps {
   activeTab: TabType;
   onTabChange: (tab: TabType) => void;
   workoutActive?: boolean;
+  isAdmin?: boolean;
 }
 
 export const Navigation: React.FC<NavigationProps> = ({
   activeTab,
   onTabChange,
   workoutActive = false,
+  isAdmin = false,
 }) => {
   const tabs: Array<{ id: TabType; label: string; icon: typeof LayoutDashboard }> = [
     { id: 'today', label: 'Today', icon: LayoutDashboard },
@@ -21,9 +23,13 @@ export const Navigation: React.FC<NavigationProps> = ({
     { id: 'progress', label: 'Progress', icon: TrendingUp },
   ];
 
+  if (isAdmin) {
+    tabs.push({ id: 'admin', label: 'Admin', icon: ShieldCheck });
+  }
+
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-40 p-3 pb-[max(14px,env(safe-area-inset-bottom))] flex justify-center pointer-events-none">
-      <div className="pointer-events-auto w-full max-w-sm apple-glass rounded-full px-2 py-1 flex items-center justify-around shadow-xl border border-black/10 dark:border-white/10">
+      <div className="pointer-events-auto w-full max-w-md apple-glass rounded-full px-2 py-1 flex items-center justify-around shadow-xl border border-black/10 dark:border-white/10">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
