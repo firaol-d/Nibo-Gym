@@ -47,11 +47,19 @@ function getEatTodayDate(): string {
   return new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
-export const AdminView: React.FC = () => {
+export const AdminView: React.FC<{ onAnnouncementsChanged?: () => void }> = ({
+  onAnnouncementsChanged,
+}) => {
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Header Admin Announcements state
+  const [annTitle, setAnnTitle] = useState('');
+  const [annMessage, setAnnMessage] = useState('');
+  const [annLinkUrl, setAnnLinkUrl] = useState('');
+  const [annBroadcastTg, setAnnBroadcastTg] = useState(false);
 
   // Promo form state
   const [promoCode, setPromoCode] = useState('');
@@ -192,7 +200,10 @@ export const AdminView: React.FC = () => {
 
   const handleCreateAd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adTitle.trim() || !adText.trim()) return;
+    if (!adTitle.trim() || !adText.trim() || !adCtaUrl.trim()) {
+      setMsg({ type: 'err', text: 'Campaign Title, Ad Copy, and CTA Link are all required.' });
+      return;
+    }
     setBusy(true);
     setMsg(null);
     triggerHaptic('medium');
@@ -202,7 +213,7 @@ export const AdminView: React.FC = () => {
         sponsorName: adSponsor.trim() || undefined,
         adText: adText.trim(),
         imageUrl: adImageUrl.trim() || undefined,
-        ctaUrl: adCtaUrl.trim() || undefined,
+        ctaUrl: adCtaUrl.trim(),
         contractUrl: adContractUrl.trim() || undefined,
         placement: adPlacement,
         showcase: adShowcase,
@@ -290,6 +301,170 @@ export const AdminView: React.FC = () => {
           {msg.text}
         </div>
       )}
+
+      {/* Header Admin Announcements (Visible to Free, Pro, Premium & Admins) */}
+      <div className="apple-glass-card rounded-3xl p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <Megaphone className="w-4 h-4 text-[#0071e3]" />
+            <h3 className="text-sm font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+              Header Admin Announcements
+            </h3>
+          </div>
+          <span className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6]">
+            Shown to All Users, Pro, Premium &amp; Admins
+          </span>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!annMessage.trim()) return;
+            setBusy(true);
+            setMsg(null);
+            try {
+              const res = await api.adminCreateAnnouncement({
+                title: annTitle.trim() || undefined,
+                message: annMessage.trim(),
+                linkUrl: annLinkUrl.trim() || undefined,
+                broadcastTelegram: annBroadcastTg,
+              });
+              triggerHaptic('success');
+              setMsg({
+                type: 'ok',
+                text: `Announcement posted to Header${
+                  res.broadcast
+                    ? ` & sent on Telegram to ${res.broadcast.sentCount}/${res.broadcast.totalUsers} users!`
+                    : '!'
+                }`,
+              });
+              setAnnTitle('');
+              setAnnMessage('');
+              setAnnLinkUrl('');
+              await load();
+              onAnnouncementsChanged?.();
+            } catch (err: any) {
+              triggerHaptic('error');
+              setMsg({ type: 'err', text: err.message });
+            } finally {
+              setBusy(false);
+            }
+          }}
+          className="apple-inset rounded-2xl p-3 space-y-2"
+        >
+          <input
+            type="text"
+            value={annTitle}
+            onChange={(e) => setAnnTitle(e.target.value)}
+            placeholder="Headline (optional, e.g. Gym Maintenance Notice)"
+            className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
+          />
+          <textarea
+            rows={2}
+            required
+            value={annMessage}
+            onChange={(e) => setAnnMessage(e.target.value)}
+            placeholder="Write announcement for all users, Pro, Premium & Admins..."
+            className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
+          />
+          <input
+            type="url"
+            value={annLinkUrl}
+            onChange={(e) => setAnnLinkUrl(e.target.value)}
+            placeholder="Optional link URL (https://...)"
+            className="w-full bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
+          />
+          <label className="flex items-center space-x-2 text-xs text-[#1d1d1f] dark:text-[#f5f5f7] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={annBroadcastTg}
+              onChange={(e) => setAnnBroadcastTg(e.target.checked)}
+              className="rounded accent-[#0071e3]"
+            />
+            <span>Also send Telegram notification to all users (incl. Pro &amp; Premium)</span>
+          </label>
+          <button
+            type="submit"
+            disabled={busy || !annMessage.trim()}
+            className="w-full py-2.5 rounded-xl apple-button-primary text-xs font-semibold flex items-center justify-center space-x-1.5 disabled:opacity-50"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Post Announcement</span>
+          </button>
+        </form>
+
+        <div className="space-y-2">
+          {(data?.announcements || []).map((ann) => (
+            <div
+              key={ann.id}
+              className="apple-inset rounded-2xl p-3 flex items-start justify-between gap-2"
+            >
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold text-[#1d1d1f] dark:text-[#f5f5f7] truncate">
+                    {ann.title}
+                  </span>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                      ann.active
+                        ? 'bg-[#34c759]/15 text-[#34c759]'
+                        : 'bg-black/5 dark:bg-white/10 text-[#6e6e73]'
+                    }`}
+                  >
+                    {ann.active ? 'Live' : 'Hidden'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#6e6e73] dark:text-[#a1a1a6] break-words">
+                  {ann.message}
+                </p>
+              </div>
+              <div className="flex items-center space-x-1 shrink-0">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.adminUpdateAnnouncementStatus(ann.id, !ann.active);
+                      await load();
+                      onAnnouncementsChanged?.();
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  title={ann.active ? 'Hide from Header' : 'Show in Header'}
+                  className="p-1.5 rounded-xl bg-amber-500/10 text-amber-500"
+                >
+                  {ann.active ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.adminDeleteAnnouncement(ann.id);
+                      await load();
+                      onAnnouncementsChanged?.();
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  title="Delete announcement"
+                  className="p-1.5 rounded-xl bg-rose-500/10 text-rose-500"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+          {(!data?.announcements || data.announcements.length === 0) && (
+            <p className="text-xs text-[#86868b] text-center py-1">
+              No header announcements posted yet.
+            </p>
+          )}
+        </div>
+      </div>
 
       {/* Promo Codes Manager */}
       <div className="apple-glass-card rounded-3xl p-4 space-y-3">
@@ -612,9 +787,10 @@ export const AdminView: React.FC = () => {
           <div className="grid grid-cols-2 gap-2">
             <input
               type="url"
+              required
               value={adCtaUrl}
               onChange={(e) => setAdCtaUrl(e.target.value)}
-              placeholder="CTA Order Link (optional)"
+              placeholder="CTA Link * (Required, https://...)"
               className="bg-white dark:bg-[#1c1c1e] rounded-xl px-3 py-2 text-xs border border-black/10 dark:border-white/10"
             />
             <input
@@ -726,7 +902,7 @@ export const AdminView: React.FC = () => {
 
           <button
             type="submit"
-            disabled={busy || !adTitle.trim() || !adText.trim()}
+            disabled={busy || !adTitle.trim() || !adText.trim() || !adCtaUrl.trim()}
             className="w-full py-2.5 rounded-xl apple-button-primary text-xs font-semibold flex items-center justify-center space-x-1.5 disabled:opacity-50"
           >
             <Calendar className="w-4 h-4" />
@@ -877,7 +1053,7 @@ export const AdminView: React.FC = () => {
 
               <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#86868b]">
                 <span>
-                  {ad.startDate} · {ad.durationDays}d · {ad.timesPerDay}x/day EAT [{ad.dailyTimes.join(', ')}] · {ad.sentSlots.length} sent
+                  {ad.startDate} · {ad.durationDays}d · {ad.timesPerDay}x/day EAT [{ad.dailyTimes.join(', ')}] · {ad.sentSlots.length} sent · 👆 {ad.ctaClicks ?? 0} CTA taps
                 </span>
                 {ad.contractUrl && (
                   <a
@@ -891,6 +1067,11 @@ export const AdminView: React.FC = () => {
                   </a>
                 )}
               </div>
+              {ad.ctaClickedBySummary && (
+                <div className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6] truncate">
+                  CTA touched by: {ad.ctaClickedBySummary}
+                </div>
+              )}
             </div>
           ))}
           {data?.ads.length === 0 && (

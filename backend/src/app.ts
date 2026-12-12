@@ -213,6 +213,16 @@ export function createApp(options: AppOptions = {}) {
   app.use("/api/ads", createAdRouter(adService, userService));
   app.use("/api/admin", createAdminRouter(store, adService));
 
+  // Header Admin Announcements (visible to all Free, Trial, Pro, Premium, Locked & Admin users)
+  app.get("/api/announcements", verifyTelegramAuth, async (_req, res) => {
+    try {
+      const announcements = await store.listAnnouncements(true);
+      res.json({ success: true, announcements });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
   // Public Client Ad Showcase Page (shareable media-kit portfolio of published NiboGym ads)
   app.get("/showcase", async (req, res) => {
     try {
@@ -242,7 +252,7 @@ export function createApp(options: AppOptions = {}) {
                   ? `<div class="poster"><img src="${origin}/api/ads/showcase/${encodeURIComponent(ad.id)}/image" alt="${escapeHtml(ad.title)}" loading="lazy" /></div>`
                   : "";
                 const ctaBlock = ad.ctaUrl
-                  ? `<a class="cta" href="${escapeHtml(ad.ctaUrl)}" target="_blank" rel="noopener noreferrer">Visit Campaign Offer ↗</a>`
+                  ? `<a class="cta" href="${origin}/api/ads/go/${encodeURIComponent(ad.id)}?src=showcase" target="_blank" rel="noopener noreferrer">Visit Campaign Offer ↗</a>`
                   : "";
                 return `<article class="card">
   ${imgBlock}
@@ -254,6 +264,7 @@ export function createApp(options: AppOptions = {}) {
       <span>📅 ${escapeHtml(ad.startDate)} · ${ad.durationDays}d run</span>
       <span>📣 ${escapeHtml(placementLabel)}</span>
       <span>🚀 ${ad.totalBroadcastsSent} blast${ad.totalBroadcastsSent === 1 ? "" : "s"} delivered</span>
+      <span>👆 ${ad.ctaClicks} CTA tap${ad.ctaClicks === 1 ? "" : "s"}</span>
     </div>
     ${ctaBlock}
   </div>

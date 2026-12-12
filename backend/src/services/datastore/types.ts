@@ -1,5 +1,6 @@
 import type {
   AdCampaign,
+  AdminAnnouncement,
   BodyMetric,
   CommunityFoodStatus,
   CommunityFoodSubmission,
@@ -83,4 +84,9 @@ export interface NiboStore {
   listCommunityFoods(status?: CommunityFoodStatus): Promise<CommunityFoodSubmission[]>;
   upsertCommunityFood(food: CommunityFoodSubmission): Promise<CommunityFoodSubmission>;
   deleteCommunityFood(foodId: string): Promise<boolean>;
+
+  // Admin Announcements (Visible to All Tiers)
+  listAnnouncements(activeOnly?: boolean): Promise<AdminAnnouncement[]>;
+  upsertAnnouncement(announcement: AdminAnnouncement): Promise<AdminAnnouncement>;
+  deleteAnnouncement(announcementId: string): Promise<boolean>;
 }

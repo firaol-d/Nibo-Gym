@@ -313,8 +313,21 @@ export interface AdCampaignItem {
   sentSlots: string[];
   lastDeployedAt?: string | null;
   totalBroadcastsSent?: number;
+  ctaClicks?: number;
+  ctaClickedBySummary?: string;
   scheduledAt: string;
   expiresAt?: string | null;
+  createdAt: string;
+}
+
+export interface AdminAnnouncementItem {
+  id: string;
+  title: string;
+  message: string;
+  linkUrl?: string;
+  active: boolean;
+  postedByName: string;
+  postedByTelegramId: number;
   createdAt: string;
 }
 
@@ -351,6 +364,7 @@ export interface AdminOverviewResponse {
   promos: PromoCodeItem[];
   ads: AdCampaignItem[];
   communityFoods: CommunityFoodItem[];
+  announcements?: AdminAnnouncementItem[];
 }
 
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '';
@@ -545,9 +559,16 @@ export const api = {
       body: JSON.stringify(data),
     }),
 
-  // Ads
+  // Ads & Header Announcements
   getActiveAds: () =>
     request<{ success: boolean; showAds: boolean; ads: AdBanner[] }>('/api/ads/active'),
+  trackAdClick: (id: string) =>
+    request<{ success: boolean; ctaClicks: number }>(`/api/ads/${id}/click`, {
+      method: 'POST',
+      keepalive: true,
+    }),
+  getAnnouncements: () =>
+    request<{ success: boolean; announcements: AdminAnnouncementItem[] }>('/api/announcements'),
 
   // Admin
   adminGetOverview: () =>
@@ -586,7 +607,7 @@ export const api = {
     sponsorName?: string;
     adText: string;
     imageUrl?: string;
-    ctaUrl?: string;
+    ctaUrl: string;
     contractUrl?: string;
     placement: 'both' | 'webapp_banner' | 'telegram_broadcast';
     showcase?: boolean;
@@ -651,4 +672,22 @@ export const api = {
     }),
   adminDeleteCommunityFood: (id: string) =>
     request<{ success: boolean }>(`/api/admin/foods/${id}`, { method: 'DELETE' }),
+  adminCreateAnnouncement: (data: {
+    title?: string;
+    message: string;
+    linkUrl?: string;
+    broadcastTelegram?: boolean;
+  }) =>
+    request<{
+      success: boolean;
+      announcement: AdminAnnouncementItem;
+      broadcast?: { sentCount: number; failedCount: number; totalUsers: number };
+    }>('/api/admin/announcements', { method: 'POST', body: JSON.stringify(data) }),
+  adminUpdateAnnouncementStatus: (id: string, active: boolean) =>
+    request<{ success: boolean; announcement: AdminAnnouncementItem }>(
+      `/api/admin/announcements/${id}/status`,
+      { method: 'PATCH', body: JSON.stringify({ active }) }
+    ),
+  adminDeleteAnnouncement: (id: string) =>
+    request<{ success: boolean }>(`/api/admin/announcements/${id}`, { method: 'DELETE' }),
 };

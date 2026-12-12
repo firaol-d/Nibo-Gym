@@ -346,6 +346,8 @@ async function run() {
     },
     Showcase: { checkbox: {} },
     "Broadcasts Sent": { number: { format: "number" } },
+    "CTA Clicks": { number: { format: "number" } },
+    "CTA Clicked By": { rich_text: {} },
     "Start Date": { date: {} },
     "Duration Days": { number: { format: "number" } },
     "Times Per Day": { number: { format: "number" } },
@@ -384,6 +386,16 @@ async function run() {
         ],
       },
     },
+    "Created At": { date: {} },
+  });
+
+  const announcementsDb = await createDb("NiboGym · Admin Announcements", {
+    Title: { title: {} },
+    Message: { rich_text: {} },
+    "Link URL": { url: {} },
+    "Posted By": { rich_text: {} },
+    "Telegram ID": { rich_text: {} },
+    Active: { checkbox: {} },
     "Created At": { date: {} },
   });
 
@@ -430,6 +442,7 @@ async function run() {
     NOTION_PROMOS_DB_ID: promosDb.id,
     NOTION_ADS_DB_ID: adsDb.id,
     NOTION_CUSTOM_FOODS_DB_ID: customFoodsRefDb.id,
+    NOTION_ANNOUNCEMENTS_DB_ID: announcementsDb.id,
   };
 
   updateEnvFile(generatedVars);
@@ -442,7 +455,7 @@ async function run() {
 
   const outPath = path.resolve(__dirname, "../../.env.generated");
   fs.writeFileSync(outPath, envBlock, "utf8");
-  console.log("✅ All 11 NiboGym Notion databases created, linked, and saved to .env!");
+  console.log("✅ All 12 NiboGym Notion databases created, linked, and saved to .env!");
   console.log(envBlock);
 }
 

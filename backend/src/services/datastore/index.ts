@@ -52,6 +52,8 @@ export function createDataStore(): NiboStore {
       promosDbId: env.NOTION_PROMOS_DB_ID || undefined,
       adsDbId: env.NOTION_ADS_DB_ID || undefined,
       customFoodsRefDbId: env.NOTION_CUSTOM_FOODS_DB_ID || undefined,
+      announcementsDbId: env.NOTION_ANNOUNCEMENTS_DB_ID || undefined,
+      parentPageId: env.NOTION_PARENT_PAGE_ID || undefined,
     });
   }
 

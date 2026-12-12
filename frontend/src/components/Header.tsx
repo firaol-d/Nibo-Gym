@@ -1,5 +1,17 @@
-import { Crown, Lock, Moon, ShieldCheck, Sparkles, Sun, Zap } from 'lucide-react';
-import type { UserAccessState, UserProfile } from '../lib/api';
+import { useState } from 'react';
+import {
+  Crown,
+  ExternalLink,
+  Lock,
+  Megaphone,
+  Moon,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  X,
+  Zap,
+} from 'lucide-react';
+import type { AdminAnnouncementItem, UserAccessState, UserProfile } from '../lib/api';
 import { triggerHaptic } from '../lib/telegram';
 
 interface HeaderProps {
@@ -7,6 +19,7 @@ interface HeaderProps {
   isPro: boolean;
   access: UserAccessState | null;
   theme: 'light' | 'dark';
+  announcements?: AdminAnnouncementItem[];
   onToggleTheme: () => void;
   onOpenPro: () => void;
 }
@@ -16,9 +29,14 @@ export const Header: React.FC<HeaderProps> = ({
   isPro,
   access,
   theme,
+  announcements = [],
   onToggleTheme,
   onOpenPro,
 }) => {
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
+  const visibleAnnouncements = announcements.filter(
+    (a) => a.active && !dismissedIds.includes(a.id)
+  );
   const firstName = profile?.firstName || 'Nibo';
   const lastName = profile?.lastName || '';
   const tier = access?.effectiveTier ?? (isPro ? 'pro' : 'trial');
@@ -117,6 +135,51 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </div>
+
+      {visibleAnnouncements.length > 0 && (
+        <div className="max-w-lg mx-auto mt-2 space-y-1.5">
+          {visibleAnnouncements.map((ann) => (
+            <div
+              key={ann.id}
+              className="rounded-2xl bg-gradient-to-r from-[#0071e3]/12 via-indigo-500/10 to-[#34c759]/12 border border-[#0071e3]/25 px-3 py-2 flex items-start justify-between gap-2"
+            >
+              <div className="flex items-start space-x-2 min-w-0">
+                <Megaphone className="w-3.5 h-3.5 text-[#0071e3] dark:text-[#2997ff] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="flex items-center flex-wrap gap-1.5">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#0071e3] dark:text-[#2997ff]">
+                      {ann.title || 'Admin Announcement'}
+                    </span>
+                    <span className="text-[9px] text-[#86868b]">· {ann.postedByName}</span>
+                  </div>
+                  <p className="text-[11px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] leading-snug break-words">
+                    {ann.message}
+                  </p>
+                  {ann.linkUrl && (
+                    <a
+                      href={ann.linkUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center space-x-1 text-[10px] font-semibold text-[#0071e3] dark:text-[#2997ff] mt-0.5"
+                    >
+                      <span>Open Link</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDismissedIds((prev) => [...prev, ann.id])}
+                aria-label="Dismiss announcement"
+                className="p-0.5 text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </header>
   );
 };

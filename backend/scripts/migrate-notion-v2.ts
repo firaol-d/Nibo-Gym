@@ -196,6 +196,8 @@ async function run() {
           },
           Showcase: { checkbox: {} },
           "Broadcasts Sent": { number: { format: "number" } },
+          "CTA Clicks": { number: { format: "number" } },
+          "CTA Clicked By": { rich_text: {} },
           "Start Date": { date: {} },
           "Duration Days": { number: { format: "number" } },
           "Times Per Day": { number: { format: "number" } },
@@ -216,6 +218,8 @@ async function run() {
         Sponsor: { rich_text: {} },
         Showcase: { checkbox: {} },
         "Broadcasts Sent": { number: { format: "number" } },
+        "CTA Clicks": { number: { format: "number" } },
+        "CTA Clicked By": { rich_text: {} },
         Status: {
           select: {
             options: [
@@ -294,6 +298,29 @@ async function run() {
       },
     });
     console.log("✅ Updated NiboGym · Custom Foods Reference schema with 'Source'");
+  }
+
+  const announcementsDbId = extractNotionId(process.env.NOTION_ANNOUNCEMENTS_DB_ID);
+  if (!announcementsDbId) {
+    const annDb: any = await notion.databases.create({
+      parent: { type: "page_id", page_id: parentPageId! },
+      title: [{ type: "text", text: { content: "NiboGym · Admin Announcements" } }],
+      initial_data_source: {
+        properties: {
+          Title: { title: {} },
+          Message: { rich_text: {} },
+          "Link URL": { url: {} },
+          "Posted By": { rich_text: {} },
+          "Telegram ID": { rich_text: {} },
+          Active: { checkbox: {} },
+          "Created At": { date: {} },
+        },
+      },
+    } as any);
+    updates.NOTION_ANNOUNCEMENTS_DB_ID = annDb.id;
+    console.log(`✅ Created NiboGym · Admin Announcements (${annDb.id})`);
+  } else {
+    console.log("ℹ️ NOTION_ANNOUNCEMENTS_DB_ID already set, skipping creation.");
   }
 
   if (Object.keys(updates).length > 0) {

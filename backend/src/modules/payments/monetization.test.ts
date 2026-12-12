@@ -245,6 +245,7 @@ describe("Monetization, Trial Lockout, Promos, Verify.et & Ads", () => {
         title: "Ethio Fitness_Protein",
         adText: "30% OFF Whey Protein for 3 days! Code: ETHIO_30",
         imageUrl: "https://cdn.example.com/ethio-fitness.jpg",
+        ctaUrl: "https://ethiofitness.example.com/whey",
         contractUrl: "https://drive.google.com/file/d/CONTRACT456/view",
         placement: "both",
         startDate: eatToday,
@@ -426,6 +427,7 @@ describe("Monetization, Trial Lockout, Promos, Verify.et & Ads", () => {
         title: "Internal Test Ad Hidden",
         sponsorName: "Internal QA",
         adText: "Should not appear publicly",
+        ctaUrl: "https://internal.example.com/offer",
         contractUrl: secretContract,
         placement: "webapp_banner",
         showcase: false,
@@ -453,5 +455,117 @@ describe("Monetization, Trial Lockout, Promos, Verify.et & Ads", () => {
     expect(html).toContain("Ethio Fitness_Protein");
     expect(html).not.toContain("SECRET_CONTRACT_123");
     expect(html).not.toContain("Internal Test Ad Hidden");
+  });
+
+  it("requires CTA URL on ads and tracks CTA button touches across Mini App and redirect links", async () => {
+    // Missing CTA URL must be rejected with 400
+    const missingCta = await fetch(`${baseUrl}/api/admin/ads`, {
+      method: "POST",
+      headers: { Authorization: authFor(adminId, "Admin"), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "No CTA Campaign",
+        adText: "Should fail without CTA",
+        placement: "both",
+        durationDays: 2,
+        timesPerDay: 1,
+      }),
+    });
+    expect(missingCta.status).toBe(400);
+
+    // Valid ad with mandatory CTA
+    const createdRes = await fetch(`${baseUrl}/api/admin/ads`, {
+      method: "POST",
+      headers: { Authorization: authFor(adminId, "Admin"), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Tracked CTA Offer",
+        sponsorName: "Addis Supplements",
+        adText: "Tap below to claim!",
+        ctaUrl: "https://addissupplements.example.com/deal",
+        placement: "both",
+        durationDays: 3,
+        timesPerDay: 1,
+        deployNow: true,
+      }),
+    });
+    expect(createdRes.status).toBe(201);
+    const adId = ((await createdRes.json()) as any).ad.id;
+
+    // 1. Mini App click tracking (POST /api/ads/:id/click)
+    const click1 = await fetch(`${baseUrl}/api/ads/${adId}/click`, {
+      method: "POST",
+      headers: { Authorization: authFor(user1Id, "Dawit") },
+    });
+    expect(click1.status).toBe(200);
+    expect(((await click1.json()) as any).ctaClicks).toBe(1);
+
+    // 2. Telegram / Showcase redirect link click tracking (GET /api/ads/go/:id)
+    const goRes = await fetch(`${baseUrl}/api/ads/go/${adId}?uid=${user3Id}`, {
+      redirect: "manual",
+    });
+    expect(goRes.status).toBe(302);
+    expect(goRes.headers.get("location")).toBe("https://addissupplements.example.com/deal");
+
+    // Admin overview reflects total touches + clickers summary
+    const adminAdsRes = await fetch(`${baseUrl}/api/admin/ads`, {
+      headers: { Authorization: authFor(adminId, "Admin") },
+    });
+    const adminAdsBody = (await adminAdsRes.json()) as any;
+    const trackedAd = adminAdsBody.ads.find((a: any) => a.id === adId);
+    expect(trackedAd.ctaClicks).toBe(2);
+    expect(trackedAd.ctaClickedBySummary).toContain("Dawit");
+    expect(trackedAd.ctaClickedBySummary).toContain(String(user3Id));
+  });
+
+  it("posts Header Admin Announcements visible to Trial, Pro, Premium, and Admin users", async () => {
+    sendMessageMock.mockClear();
+    const postRes = await fetch(`${baseUrl}/api/admin/announcements`, {
+      method: "POST",
+      headers: { Authorization: authFor(adminId, "Admin"), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "System Maintenance",
+        message: "New Ethiopian foods added tonight at 20:00 EAT!",
+        linkUrl: "https://nibogym.example.com/changelog",
+        broadcastTelegram: true,
+      }),
+    });
+    expect(postRes.status).toBe(201);
+    const createdAnn = ((await postRes.json()) as any).announcement;
+    expect(createdAnn.active).toBe(true);
+
+    // Telegram notification reached Pro, Premium, Free/Trial AND Admin
+    const notifiedIds = sendMessageMock.mock.calls.map((c: any[]) => c[0]);
+    expect(notifiedIds).toContain(user1Id);
+    expect(notifiedIds).toContain(user2Id); // Premium receives Admin Announcements!
+    expect(notifiedIds).toContain(user3Id);
+    expect(notifiedIds).toContain(adminId);
+
+    // Header GET /api/announcements returns active announcement for Premium, Pro, Free & Admin
+    for (const [id, name] of [
+      [user1Id, "Dawit"],
+      [user2Id, "Selam"],
+      [user3Id, "Hanna"],
+      [adminId, "Admin"],
+    ] as const) {
+      const res = await fetch(`${baseUrl}/api/announcements`, {
+        headers: { Authorization: authFor(id, name) },
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as any;
+      expect(body.announcements.some((a: any) => a.id === createdAnn.id)).toBe(true);
+    }
+
+    // Admin hides announcement -> disappears from GET /api/announcements
+    const hideRes = await fetch(`${baseUrl}/api/admin/announcements/${createdAnn.id}/status`, {
+      method: "PATCH",
+      headers: { Authorization: authFor(adminId, "Admin"), "Content-Type": "application/json" },
+      body: JSON.stringify({ active: false }),
+    });
+    expect(hideRes.status).toBe(200);
+
+    const afterHide = await fetch(`${baseUrl}/api/announcements`, {
+      headers: { Authorization: authFor(user2Id, "Selam") },
+    });
+    const afterHideBody = (await afterHide.json()) as any;
+    expect(afterHideBody.announcements.some((a: any) => a.id === createdAnn.id)).toBe(false);
   });
 });

@@ -12,6 +12,7 @@ import { TrainView, type ActiveWorkoutState } from './components/TrainView';
 import {
   api,
   type AdBanner,
+  type AdminAnnouncementItem,
   type AnalyticsResponse,
   type DailyNutritionResponse,
   type UserAccessState,
@@ -31,6 +32,7 @@ export function App() {
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [bannerAds, setBannerAds] = useState<AdBanner[]>([]);
   const [dismissedAdIds, setDismissedAdIds] = useState<string[]>([]);
+  const [announcements, setAnnouncements] = useState<AdminAnnouncementItem[]>([]);
 
   const [activeTab, setActiveTab] = useState<TabType>('today');
   const [showProModal, setShowProModal] = useState(false);
@@ -78,11 +80,20 @@ export function App() {
     }
   }, [theme]);
 
+  const refreshAnnouncements = async () => {
+    const annRes = await api.getAnnouncements().catch(() => ({ announcements: [] as AdminAnnouncementItem[] }));
+    setAnnouncements(annRes.announcements || []);
+  };
+
   const refreshDashboard = async () => {
-    const meRes = await api.getMe();
+    const [meRes, annRes] = await Promise.all([
+      api.getMe(),
+      api.getAnnouncements().catch(() => ({ announcements: [] as AdminAnnouncementItem[] })),
+    ]);
     setProfile(meRes.profile);
     setIsPro(meRes.isPro);
     setAccess(meRes.access);
+    setAnnouncements(annRes.announcements || []);
 
     // If user's 3-day free trial ended and they haven't paid yet, don't call locked endpoints
     if (!meRes.access.hasAccess) {
@@ -153,6 +164,7 @@ export function App() {
           isPro={isPro}
           access={access}
           theme={theme}
+          announcements={announcements}
           onToggleTheme={() => {
             triggerHaptic('light');
             setTheme((t) => (t === 'light' ? 'dark' : 'light'));
@@ -267,6 +279,10 @@ export function App() {
                           href={activeBanner.ctaUrl}
                           target="_blank"
                           rel="noreferrer"
+                          onClick={() => {
+                            triggerHaptic('light');
+                            api.trackAdClick(activeBanner.id).catch(() => {});
+                          }}
                           className="text-[11px] font-semibold text-[#0071e3] dark:text-[#2997ff] inline-flex items-center space-x-1"
                         >
                           <span>Learn More</span>
@@ -336,7 +352,9 @@ export function App() {
               />
             )}
 
-            {activeTab === 'admin' && access.isAdmin && <AdminView />}
+            {activeTab === 'admin' && access.isAdmin && (
+              <AdminView onAnnouncementsChanged={refreshAnnouncements} />
+            )}
           </>
         )}
       </main>

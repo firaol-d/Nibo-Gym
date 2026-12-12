@@ -3,6 +3,7 @@ import * as path from "path";
 import { SEEDED_EXERCISES, SEEDED_FOODS } from "../../data/seedCatalog.js";
 import type {
   AdCampaign,
+  AdminAnnouncement,
   BodyMetric,
   CommunityFoodStatus,
   CommunityFoodSubmission,
@@ -33,6 +34,7 @@ interface JsonDatabaseState {
   promos: PromoCode[];
   ads: AdCampaign[];
   communityFoods: CommunityFoodSubmission[];
+  announcements: AdminAnnouncement[];
 }
 
 const EMPTY_STATE: JsonDatabaseState = {
@@ -49,6 +51,7 @@ const EMPTY_STATE: JsonDatabaseState = {
   promos: [],
   ads: [],
   communityFoods: [],
+  announcements: [],
 };
 
 export class JsonStore implements NiboStore {
@@ -413,6 +416,34 @@ export class JsonStore implements NiboStore {
     const idx = this.state.communityFoods.findIndex((f) => f.id === foodId);
     if (idx === -1) return false;
     this.state.communityFoods.splice(idx, 1);
+    this.persist();
+    return true;
+  }
+
+  async listAnnouncements(activeOnly = false): Promise<AdminAnnouncement[]> {
+    const list = [...(this.state.announcements || [])].sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+    return activeOnly ? list.filter((a) => a.active) : list;
+  }
+
+  async upsertAnnouncement(item: AdminAnnouncement): Promise<AdminAnnouncement> {
+    if (!this.state.announcements) this.state.announcements = [];
+    const idx = this.state.announcements.findIndex((a) => a.id === item.id);
+    if (idx >= 0) {
+      this.state.announcements[idx] = item;
+    } else {
+      this.state.announcements.push(item);
+    }
+    this.persist();
+    return item;
+  }
+
+  async deleteAnnouncement(id: string): Promise<boolean> {
+    if (!this.state.announcements) return false;
+    const idx = this.state.announcements.findIndex((a) => a.id === id);
+    if (idx === -1) return false;
+    this.state.announcements.splice(idx, 1);
     this.persist();
     return true;
   }

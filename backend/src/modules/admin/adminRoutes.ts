@@ -3,7 +3,12 @@ import { Router, type NextFunction, type Response } from "express";
 import { z } from "zod";
 import { env } from "../../config/env.js";
 import type { NiboStore } from "../../services/datastore/types.js";
-import type { AdCampaign, CommunityFoodSubmission, PromoCode } from "../../types/domain.js";
+import type {
+  AdCampaign,
+  AdminAnnouncement,
+  CommunityFoodSubmission,
+  PromoCode,
+} from "../../types/domain.js";
 import {
   addDaysToDateStr,
   eatDateTimeToUtcIso,
@@ -13,7 +18,7 @@ import {
 } from "../ads/adService.js";
 import { verifyTelegramAuth, type AuthenticatedRequest } from "../auth/telegramAuth.js";
 import { getUserAccessState, isAdminTelegramId } from "../users/userService.js";
-import { optionalSafeHttpUrl } from "../../utils/urlValidation.js";
+import { optionalSafeHttpUrl, requiredSafeHttpUrl } from "../../utils/urlValidation.js";
 
 const optionalUrl = optionalSafeHttpUrl;
 
@@ -40,7 +45,7 @@ const createAdSchema = z.object({
   sponsorName: z.string().trim().max(80).optional(),
   adText: z.string().trim().min(2).max(2000),
   imageUrl: optionalUrl,
-  ctaUrl: optionalUrl,
+  ctaUrl: requiredSafeHttpUrl,
   contractUrl: optionalUrl,
   placement: z.enum(["both", "webapp_banner", "telegram_broadcast"]).default("both"),
   showcase: z.boolean().optional(),
@@ -60,6 +65,17 @@ const patchAdStatusSchema = z.object({
 
 const patchAdShowcaseSchema = z.object({
   showcase: z.boolean(),
+});
+
+const createAnnouncementSchema = z.object({
+  title: z.string().trim().max(120).optional(),
+  message: z.string().trim().min(1, "Announcement message is required").max(1500),
+  linkUrl: optionalUrl,
+  broadcastTelegram: z.boolean().optional(),
+});
+
+const patchAnnouncementStatusSchema = z.object({
+  active: z.boolean(),
 });
 
 const adminCreateFoodSchema = z.object({
@@ -101,11 +117,12 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
 
   router.get("/overview", async (_req, res) => {
     try {
-      const [users, promos, ads, communityFoods] = await Promise.all([
+      const [users, promos, ads, communityFoods, announcements] = await Promise.all([
         store.listAllUsers(),
         store.listPromos(),
         store.listAds(),
         store.listCommunityFoods(),
+        store.listAnnouncements(),
       ]);
 
       const stats = {
@@ -132,6 +149,7 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
         promos,
         ads,
         communityFoods,
+        announcements,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, error: err.message });
@@ -299,6 +317,8 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
         sentSlots: [],
         lastDeployedAt: null,
         totalBroadcastsSent: 0,
+        ctaClicks: 0,
+        ctaClickedBySummary: "",
         scheduledAt,
         expiresAt,
         createdAt: nowIso,
@@ -455,6 +475,77 @@ export function createAdminRouter(store: NiboStore, adService: AdService) {
       const deleted = await store.deleteCommunityFood(req.params.id);
       if (!deleted) {
         return res.status(404).json({ success: false, error: "Custom food submission not found." });
+      }
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  // Header Admin Announcements (visible to all Free, Trial, Pro, Premium, and Admin users)
+  router.get("/announcements", async (_req, res) => {
+    try {
+      const announcements = await store.listAnnouncements();
+      res.json({ success: true, announcements });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.post("/announcements", async (req: AuthenticatedRequest, res) => {
+    try {
+      const parsed = createAnnouncementSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          error: parsed.error.issues[0]?.message || "Invalid announcement payload",
+        });
+      }
+      const d = parsed.data;
+      const item: AdminAnnouncement = {
+        id: `ann_${crypto.randomUUID().slice(0, 8)}`,
+        title: d.title?.trim() || "Admin Announcement",
+        message: d.message,
+        linkUrl: d.linkUrl?.trim() || undefined,
+        active: true,
+        postedByName: req.telegramUser?.firstName || "Admin",
+        postedByTelegramId: req.telegramUser?.id || 0,
+        createdAt: new Date().toISOString(),
+      };
+      const saved = await store.upsertAnnouncement(item);
+      let broadcast: { sentCount: number; failedCount: number; totalUsers: number } | undefined;
+      if (d.broadcastTelegram) {
+        broadcast = await adService.broadcastAnnouncementToAllUsers(saved);
+      }
+      res.status(201).json({ success: true, announcement: saved, broadcast });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.patch("/announcements/:id/status", async (req, res) => {
+    try {
+      const parsed = patchAnnouncementStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ success: false, error: "Invalid active boolean" });
+      }
+      const list = await store.listAnnouncements();
+      const existing = list.find((a) => a.id === req.params.id);
+      if (!existing) {
+        return res.status(404).json({ success: false, error: "Announcement not found." });
+      }
+      const updated = await store.upsertAnnouncement({ ...existing, active: parsed.data.active });
+      res.json({ success: true, announcement: updated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err.message });
+    }
+  });
+
+  router.delete("/announcements/:id", async (req, res) => {
+    try {
+      const deleted = await store.deleteAnnouncement(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ success: false, error: "Announcement not found." });
       }
       res.json({ success: true });
     } catch (err: any) {

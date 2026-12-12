@@ -1,7 +1,7 @@
 import { InputFile } from "grammy";
 import { env } from "../../config/env.js";
 import type { NiboStore } from "../../services/datastore/types.js";
-import type { AdCampaign, PromoCode } from "../../types/domain.js";
+import type { AdCampaign, AdminAnnouncement, PromoCode } from "../../types/domain.js";
 import { isSafeHttpUrl } from "../../utils/urlValidation.js";
 import { isUserPremiumActive } from "../users/userService.js";
 
@@ -107,11 +107,59 @@ export function resolveGoogleDriveImageUrl(rawUrl?: string | null): string | und
 
 export class AdService {
   private cronRunning = false;
+  private adClickLocks = new Map<string, Promise<unknown>>();
 
   constructor(
     private store: NiboStore,
     private bot?: any
   ) {}
+
+  private async withAdClickLock<T>(adId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.adClickLocks.get(adId) ?? Promise.resolve();
+    const run = prev.catch(() => {}).then(fn);
+    this.adClickLocks.set(adId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.adClickLocks.get(adId) === run) {
+        this.adClickLocks.delete(adId);
+      }
+    }
+  }
+
+  private appendClickActor(existingSummary: string | undefined, actorLabel?: string): string {
+    const clean = (actorLabel || "").trim();
+    if (!clean) return existingSummary || "";
+    const parts = (existingSummary || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const idMatch = clean.match(/\[#\d+\]/);
+    const dedupeKey = idMatch?.[0] || clean;
+    if (parts.some((p) => p.includes(dedupeKey))) {
+      return parts.join(", ");
+    }
+    const next = [clean, ...parts];
+    let joined = next.join(", ");
+    while (joined.length > 1800 && next.length > 1) {
+      next.pop();
+      joined = `${next.join(", ")} (+more)`;
+    }
+    return joined;
+  }
+
+  async recordCtaClick(adId: string, actorLabel?: string): Promise<AdCampaign | null> {
+    return this.withAdClickLock(adId, async () => {
+      const ads = await this.store.listAds();
+      const ad = ads.find((a) => a.id === adId);
+      if (!ad) return null;
+      return this.store.upsertAd({
+        ...ad,
+        ctaClicks: (ad.ctaClicks ?? 0) + 1,
+        ctaClickedBySummary: this.appendClickActor(ad.ctaClickedBySummary, actorLabel),
+      });
+    });
+  }
 
   setBot(bot: any) {
     this.bot = bot;
@@ -214,6 +262,7 @@ export class AdService {
         startDate: ad.startDate,
         durationDays: ad.durationDays,
         totalBroadcastsSent: ad.totalBroadcastsSent ?? 0,
+        ctaClicks: ad.ctaClicks ?? 0,
         lastDeployedAt: ad.lastDeployedAt ?? null,
       })),
     };
@@ -245,10 +294,11 @@ export class AdService {
     }
 
     const caption = `📣 <b>${escapeHtml(ad.title)}</b>\n\n${escapeHtml(ad.adText)}`;
-    const replyMarkup = ad.ctaUrl
-      ? { inline_keyboard: [[{ text: "🔗 Open Offer", url: ad.ctaUrl }]] }
-      : undefined;
     const resolvedImage = resolveGoogleDriveImageUrl(ad.imageUrl);
+    const publicBaseUrl =
+      env.WEBAPP_URL && env.WEBAPP_URL.startsWith("https://")
+        ? env.WEBAPP_URL.replace(/\/+$/, "")
+        : null;
 
     // Pre-download Google Drive image buffer once so Telegram doesn't fail on Drive redirects
     let photoBuffer: Buffer | null = null;
@@ -262,6 +312,16 @@ export class AdService {
         skippedPremiumCount++;
         continue;
       }
+
+      const trackedCtaUrl =
+        ad.ctaUrl && isSafeHttpUrl(ad.ctaUrl)
+          ? publicBaseUrl
+            ? `${publicBaseUrl}/api/ads/go/${encodeURIComponent(ad.id)}?uid=${user.telegramId}`
+            : ad.ctaUrl
+          : "";
+      const replyMarkup = trackedCtaUrl
+        ? { inline_keyboard: [[{ text: "🔗 Open Offer", url: trackedCtaUrl }]] }
+        : undefined;
 
       try {
         if (photoBuffer) {
@@ -466,5 +526,38 @@ export class AdService {
     }
 
     return { sentCount, totalUsers: users.length };
+  }
+
+  async broadcastAnnouncementToAllUsers(
+    announcement: AdminAnnouncement
+  ): Promise<{ sentCount: number; failedCount: number; totalUsers: number }> {
+    const users = await this.store.listAllUsers();
+    if (!this.bot?.api?.sendMessage) {
+      return { sentCount: 0, failedCount: 0, totalUsers: users.length };
+    }
+
+    const html =
+      `📢 <b>${escapeHtml(announcement.title || "Admin Announcement")}</b>\n\n` +
+      `${escapeHtml(announcement.message)}`;
+    const replyMarkup =
+      announcement.linkUrl && isSafeHttpUrl(announcement.linkUrl)
+        ? { inline_keyboard: [[{ text: "🔗 Open Link", url: announcement.linkUrl }]] }
+        : undefined;
+
+    let sentCount = 0;
+    let failedCount = 0;
+    for (const user of users) {
+      try {
+        await this.bot.api.sendMessage(user.telegramId, html, {
+          parse_mode: "HTML",
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        });
+        sentCount++;
+      } catch {
+        failedCount++;
+      }
+    }
+
+    return { sentCount, failedCount, totalUsers: users.length };
   }
 }

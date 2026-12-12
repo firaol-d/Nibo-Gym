@@ -42,6 +42,7 @@ export const envSchema = z.object({
   NOTION_PROMOS_DB_ID: z.string().optional().default(""),
   NOTION_ADS_DB_ID: z.string().optional().default(""),
   NOTION_CUSTOM_FOODS_DB_ID: z.string().optional().default(""),
+  NOTION_ANNOUNCEMENTS_DB_ID: z.string().optional().default(""),
   VERIFY_ET_API_KEY: z.string().optional().default(""),
   TRIAL_DAYS: z
     .string()

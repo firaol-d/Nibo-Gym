@@ -2,6 +2,7 @@ import { SEEDED_EXERCISES, SEEDED_FOODS } from "../../data/seedCatalog.js";
 import { ResilientNotionClient } from "../../modules/notion/notionClient.js";
 import type {
   AdCampaign,
+  AdminAnnouncement,
   BodyMetric,
   CommunityFoodSource,
   CommunityFoodStatus,
@@ -32,6 +33,8 @@ export interface NotionDatabaseIds {
   promosDbId?: string | undefined;
   adsDbId?: string | undefined;
   customFoodsRefDbId?: string | undefined;
+  announcementsDbId?: string | undefined;
+  parentPageId?: string | undefined;
 }
 
 const DEFAULT_CACHE_TTL_MS = 2 * 60 * 1000; // 2 minutes so manual Notion edits sync quickly
@@ -102,9 +105,11 @@ export class NotionStore implements NiboStore {
   private promosCache: CachedEntry<PromoCode[]> | null = null;
   private adsCache: CachedEntry<AdCampaign[]> | null = null;
   private communityFoodsCache: CachedEntry<CommunityFoodSubmission[]> | null = null;
+  private announcementsCache: CachedEntry<AdminAnnouncement[]> | null = null;
   private fallbackPromos: PromoCode[] = [];
   private fallbackAds: AdCampaign[] = [];
   private fallbackCommunityFoods: CommunityFoodSubmission[] = [];
+  private fallbackAnnouncements: AdminAnnouncement[] = [];
 
   constructor(notion: ResilientNotionClient, dbs: NotionDatabaseIds, ttlMs = DEFAULT_CACHE_TTL_MS) {
     this.notion = notion;
@@ -1064,6 +1069,8 @@ export class NotionStore implements NiboStore {
     const jsonSentCount =
       typeof schedule.totalBroadcastsSent === "number" ? schedule.totalBroadcastsSent : 0;
     const propSentCount = getNum(p["Broadcasts Sent"], -1);
+    const jsonCtaClicks = typeof schedule.ctaClicks === "number" ? schedule.ctaClicks : 0;
+    const propCtaClicks = getNum(p["CTA Clicks"], -1);
 
     return {
       id: page.id,
@@ -1083,6 +1090,10 @@ export class NotionStore implements NiboStore {
       sentSlots: Array.isArray(schedule.sentSlots) ? schedule.sentSlots : [],
       lastDeployedAt: schedule.lastDeployedAt ?? null,
       totalBroadcastsSent: Math.max(jsonSentCount, propSentCount >= 0 ? propSentCount : 0),
+      ctaClicks: Math.max(jsonCtaClicks, propCtaClicks >= 0 ? propCtaClicks : 0),
+      ctaClickedBySummary:
+        getText(p["CTA Clicked By"]) ||
+        (typeof schedule.ctaClickedBySummary === "string" ? schedule.ctaClickedBySummary : ""),
       scheduledAt,
       expiresAt: getDate(p["Expires At"]),
       createdAt: getDate(p["Created At"]) || page.created_time || new Date().toISOString(),
@@ -1128,6 +1139,8 @@ export class NotionStore implements NiboStore {
       Status: { select: { name: ad.status } },
       Showcase: { checkbox: ad.showcase !== false },
       "Broadcasts Sent": { number: Math.max(0, ad.totalBroadcastsSent ?? 0) },
+      "CTA Clicks": { number: Math.max(0, ad.ctaClicks ?? 0) },
+      "CTA Clicked By": { rich_text: toRichTextChunks((ad.ctaClickedBySummary || "").slice(0, 1900)) },
       "Start Date": { date: { start: ad.startDate } },
       "Duration Days": { number: ad.durationDays },
       "Times Per Day": { number: ad.timesPerDay },
@@ -1141,6 +1154,8 @@ export class NotionStore implements NiboStore {
             sentSlots: (ad.sentSlots || []).slice(-60),
             lastDeployedAt: ad.lastDeployedAt ?? null,
             totalBroadcastsSent: ad.totalBroadcastsSent ?? 0,
+            ctaClicks: ad.ctaClicks ?? 0,
+            ctaClickedBySummary: (ad.ctaClickedBySummary || "").slice(0, 400),
             sponsorName: ad.sponsorName || "",
             showcase: ad.showcase !== false,
           })
@@ -1280,6 +1295,143 @@ export class NotionStore implements NiboStore {
     }
     try {
       await this.notion.updatePage({ page_id: foodId, archived: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async resolveAnnouncementsDbId(): Promise<string | undefined> {
+    if (this.dbs.announcementsDbId) return this.dbs.announcementsDbId;
+    if (!this.dbs.parentPageId) return undefined;
+    try {
+      const children: any = await this.notion.execute((c) =>
+        c.blocks.children.list({ block_id: this.dbs.parentPageId!, page_size: 100 })
+      );
+      const match = (children?.results || []).find(
+        (b: any) =>
+          b.type === "child_database" &&
+          b.child_database?.title === "NiboGym · Admin Announcements"
+      );
+      if (match?.id) {
+        this.dbs.announcementsDbId = match.id;
+        return match.id;
+      }
+      const created: any = await this.notion.execute((c) =>
+        c.databases.create({
+          parent: { type: "page_id", page_id: this.dbs.parentPageId! },
+          title: [{ type: "text", text: { content: "NiboGym · Admin Announcements" } }],
+          initial_data_source: {
+            properties: {
+              Title: { title: {} },
+              Message: { rich_text: {} },
+              "Link URL": { url: {} },
+              "Posted By": { rich_text: {} },
+              "Telegram ID": { rich_text: {} },
+              Active: { checkbox: {} },
+              "Created At": { date: {} },
+            },
+          },
+        } as any)
+      );
+      if (created?.id) {
+        this.dbs.announcementsDbId = created.id;
+        return created.id;
+      }
+    } catch {
+      // fall back to in-memory if parent lookup fails
+    }
+    return undefined;
+  }
+
+  private mapAnnouncementPage(page: any): AdminAnnouncement {
+    const p = page.properties || {};
+    return {
+      id: page.id,
+      title: getTitle(p["Title"]) || "Admin Announcement",
+      message: getText(p["Message"]) || "",
+      linkUrl: p["Link URL"]?.url || undefined,
+      active: p["Active"]?.checkbox !== false,
+      postedByName: getText(p["Posted By"]) || "Admin",
+      postedByTelegramId: Number(getText(p["Telegram ID"])) || 0,
+      createdAt: getDate(p["Created At"]) || page.created_time || new Date().toISOString(),
+    };
+  }
+
+  async listAnnouncements(activeOnly = false): Promise<AdminAnnouncement[]> {
+    const dbId = await this.resolveAnnouncementsDbId();
+    if (!dbId) {
+      const list = [...this.fallbackAnnouncements].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      return activeOnly ? list.filter((a) => a.active) : list;
+    }
+
+    if (!this.announcementsCache || Date.now() - this.announcementsCache.fetchedAt > 30_000) {
+      const pages = await this.notion.queryAllPages(dbId, {
+        sorts: [{ property: "Created At", direction: "descending" }],
+      });
+      const items = pages
+        .filter((pg) => {
+          const p = pg.properties || {};
+          return Boolean(getTitle(p["Title"]).trim() || getText(p["Message"]).trim());
+        })
+        .map((pg) => this.mapAnnouncementPage(pg));
+      this.announcementsCache = { fetchedAt: Date.now(), value: items };
+    }
+    const all = this.announcementsCache.value;
+    return activeOnly ? all.filter((a) => a.active) : all;
+  }
+
+  async upsertAnnouncement(item: AdminAnnouncement): Promise<AdminAnnouncement> {
+    this.announcementsCache = null;
+    const dbId = await this.resolveAnnouncementsDbId();
+    if (!dbId) {
+      const idx = this.fallbackAnnouncements.findIndex((a) => a.id === item.id);
+      if (idx >= 0) this.fallbackAnnouncements[idx] = item;
+      else this.fallbackAnnouncements.push(item);
+      return item;
+    }
+
+    const properties: any = {
+      Title: { title: toRichTextChunks(item.title || "Admin Announcement") },
+      Message: { rich_text: toRichTextChunks(item.message) },
+      "Link URL": { url: item.linkUrl || null },
+      "Posted By": { rich_text: toRichTextChunks(item.postedByName || "Admin") },
+      "Telegram ID": { rich_text: toRichTextChunks(String(item.postedByTelegramId || "")) },
+      Active: { checkbox: item.active },
+      "Created At": { date: { start: item.createdAt } },
+    };
+
+    const existing =
+      item.id && !item.id.startsWith("ann_")
+        ? (await this.listAnnouncements()).find((a) => a.id === item.id)
+        : null;
+
+    this.announcementsCache = null;
+    if (existing) {
+      await this.notion.updatePage({ page_id: existing.id, properties });
+      return item;
+    }
+
+    const created = await this.notion.createPage({
+      parent: { database_id: dbId },
+      properties,
+    });
+    return { ...item, id: created.id };
+  }
+
+  async deleteAnnouncement(id: string): Promise<boolean> {
+    this.announcementsCache = null;
+    const dbId = await this.resolveAnnouncementsDbId();
+    if (!dbId) {
+      const idx = this.fallbackAnnouncements.findIndex((a) => a.id === id);
+      if (idx === -1) return false;
+      this.fallbackAnnouncements.splice(idx, 1);
+      return true;
+    }
+    try {
+      await this.notion.updatePage({ page_id: id, archived: true });
       return true;
     } catch {
       return false;

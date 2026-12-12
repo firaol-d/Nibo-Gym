@@ -231,8 +231,21 @@ export interface AdCampaign {
   sentSlots: string[]; // Already-fired YYYY-MM-DD@HH:mm EAT slot keys
   lastDeployedAt?: string | null | undefined;
   totalBroadcastsSent?: number | undefined;
+  ctaClicks?: number | undefined;
+  ctaClickedBySummary?: string | undefined;
   scheduledAt: string; // ISO datetime (UTC) of first scheduled launch
   expiresAt?: string | null | undefined; // ISO datetime (UTC) when ad expires
+  createdAt: string;
+}
+
+export interface AdminAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  linkUrl?: string | undefined;
+  active: boolean;
+  postedByName: string;
+  postedByTelegramId: number;
   createdAt: string;
 }
 
