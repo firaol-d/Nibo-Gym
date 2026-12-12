@@ -536,8 +536,13 @@ export class AdService {
       return { sentCount: 0, failedCount: 0, totalUsers: users.length };
     }
 
+    const cleanTitle = (announcement.title || "").replace(/[📢📣]/g, "").trim();
+    const customTitle =
+      cleanTitle && cleanTitle.toLowerCase() !== "admin announcement"
+        ? `\n<b>${escapeHtml(cleanTitle)}</b>`
+        : "";
     const html =
-      `📢 <b>${escapeHtml(announcement.title || "Admin Announcement")}</b>\n\n` +
+      `📢 <b>Admin Announcement</b> 📣${customTitle}\n\n` +
       `${escapeHtml(announcement.message)}`;
     const replyMarkup =
       announcement.linkUrl && isSafeHttpUrl(announcement.linkUrl)

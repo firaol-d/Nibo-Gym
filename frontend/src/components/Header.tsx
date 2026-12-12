@@ -148,10 +148,17 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="min-w-0">
                   <div className="flex items-center flex-wrap gap-1.5">
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#0071e3] dark:text-[#2997ff]">
-                      {ann.title || 'Admin Announcement'}
+                      📢 Admin Announcement 📣
                     </span>
                     <span className="text-[9px] text-[#86868b]">· {ann.postedByName}</span>
                   </div>
+                  {ann.title &&
+                    ann.title.replace(/[📢📣]/g, '').trim() !== '' &&
+                    ann.title.replace(/[📢📣]/g, '').trim().toLowerCase() !== 'admin announcement' && (
+                      <div className="text-[11px] font-bold text-[#1d1d1f] dark:text-[#f5f5f7] leading-snug mt-0.5">
+                        {ann.title}
+                      </div>
+                    )}
                   <p className="text-[11px] font-medium text-[#1d1d1f] dark:text-[#f5f5f7] leading-snug break-words">
                     {ann.message}
                   </p>

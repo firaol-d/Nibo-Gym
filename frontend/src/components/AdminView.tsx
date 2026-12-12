@@ -59,7 +59,7 @@ export const AdminView: React.FC<{ onAnnouncementsChanged?: () => void }> = ({
   const [annTitle, setAnnTitle] = useState('');
   const [annMessage, setAnnMessage] = useState('');
   const [annLinkUrl, setAnnLinkUrl] = useState('');
-  const [annBroadcastTg, setAnnBroadcastTg] = useState(false);
+  const [annBroadcastTg, setAnnBroadcastTg] = useState(true);
 
   // Promo form state
   const [promoCode, setPromoCode] = useState('');
@@ -308,11 +308,11 @@ export const AdminView: React.FC<{ onAnnouncementsChanged?: () => void }> = ({
           <div className="flex items-center space-x-2">
             <Megaphone className="w-4 h-4 text-[#0071e3]" />
             <h3 className="text-sm font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
-              Header Admin Announcements
+              📢 Admin Announcement 📣
             </h3>
           </div>
           <span className="text-[10px] text-[#6e6e73] dark:text-[#a1a1a6]">
-            Shown to All Users, Pro, Premium &amp; Admins
+            Default Header · All Tiers
           </span>
         </div>
 

@@ -532,12 +532,15 @@ describe("Monetization, Trial Lockout, Promos, Verify.et & Ads", () => {
     const createdAnn = ((await postRes.json()) as any).announcement;
     expect(createdAnn.active).toBe(true);
 
-    // Telegram notification reached Pro, Premium, Free/Trial AND Admin
+    // Telegram notification reached Pro, Premium, Free/Trial AND Admin with default emoji header
     const notifiedIds = sendMessageMock.mock.calls.map((c: any[]) => c[0]);
     expect(notifiedIds).toContain(user1Id);
     expect(notifiedIds).toContain(user2Id); // Premium receives Admin Announcements!
     expect(notifiedIds).toContain(user3Id);
     expect(notifiedIds).toContain(adminId);
+    expect(String(sendMessageMock.mock.calls[0]?.[1] || "")).toContain(
+      "📢 <b>Admin Announcement</b> 📣"
+    );
 
     // Header GET /api/announcements returns active announcement for Premium, Pro, Free & Admin
     for (const [id, name] of [
